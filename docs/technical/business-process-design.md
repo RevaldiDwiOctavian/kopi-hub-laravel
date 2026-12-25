@@ -57,6 +57,8 @@ Untuk QRIS, simpan percobaan dan referensi merchant sebelum menghubungi penyedia
 
 Pemeriksaan mencatat percobaan, bukti, keputusan, pelaku, waktu, dan referensi order asal. Bukti penerimaan dana untuk rekonsiliasi dipisahkan dari status pembayaran yang melunasi order.
 
+Untuk POS, keputusan `REFUND_REQUIRED` menyimpan dana bersih yang terverifikasi di percobaan asal dan membuat pengajuan refund yang merujuk percobaan tersebut. Dana tunai ini masuk rekonsiliasi laci asal sebagai dana terverifikasi tanpa menambah omzet. Penutupan menunggu bila dana masih belum pasti. Persetujuan dan pencairan refund mengikuti alur TASK-031.
+
 ## 3. Kitchen Display System (KDS), Delivery & Remake Lifecycle (`production_tickets`)
 
 Tiket produksi berjalan di dua sumbu paralel:

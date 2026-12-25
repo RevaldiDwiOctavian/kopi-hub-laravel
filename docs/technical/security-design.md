@@ -16,9 +16,10 @@
 Pencabutan pada M1 berlaku untuk seluruh sesi akun yang dipilih. Perubahan peran, izin antar, status aktif, atau kata sandi memicu pencabutan dan audit. Audit log hanya menerima insert pada jalur aplikasi dan dilindungi trigger PostgreSQL terhadap update, delete, dan truncate.
 
 ### 1.2 Pelanggan Tamu (`R-010`, `R-044`, `OQ-P1-03`)
-- **Tanpa Login / Tanpa Nomor HP Wajib:** Memindai `qr_token` meja (32-byte acak non-sekuensial) menerbitkan token sesi acak pada cookie `HttpOnly` yang dicocokkan terhadap SHA-256 `guest_sessions.session_token_hash` di PostgreSQL.
-- **Isolasi Sesi Ketat (`AC-021`, `AC-060`):** Pelanggan hanya dapat mengakses dan membatalkan pesanan milik `guest_session_id` aktifnya. Mengetahui `short_code` atau `public_id` pelanggan lain tidak memberi akses baca maupun ubah.
+- **Tanpa Login / Tanpa Nomor HP Wajib:** Memindai `qr_token` meja (32-byte acak non-sekuensial) membuka kunjungan dengan kredensial acak di sesi server. Identitas kunjungan divalidasi terhadap SHA-256 `guest_sessions.session_token_hash` di PostgreSQL.
+- **Isolasi Sesi Ketat (`AC-021`, `AC-060`):** Akses pesanan memerlukan kredensial browser untuk kunjungan pemilik, termasuk sesudah hak membuat pesanan berakhir. Mengetahui `short_code` atau `public_id` pelanggan lain tidak memberi akses baca maupun ubah.
 - **Akhir Kunjungan (`OQ-P1-03` Opsi 2):** `guest_sessions` berakhir via TTL idle otomatis, rotasi QR meja oleh manajer, atau tombol manual **"Kosongkan Meja"** oleh kasir (`403 TABLE_SESSION_ENDED` untuk pesanan baru, tetap menjaga akses lacak dan pelunasan pesanan yang sudah dikirim).
+- **Penyimpanan kredensial kunjungan.** Cookie sesi Laravel yang HttpOnly dan SameSite=Lax merujuk kredensial kunjungan pada sesi browser di server. PostgreSQL menyimpan hash token per kunjungan. Hak membuat order mengikuti kunjungan aktif, dengan TTL idle awal 60 menit yang dapat diatur melalui `GUEST_TABLE_IDLE_MINUTES`. Pindai ulang QR aktif saat kunjungan berakhir untuk memulai kunjungan baru. Kredensial kunjungan lama tetap tersedia selama sesi browser yang sama berlaku. Otorisasi tracking dan pelunasan harus mencocokkan kunjungan yang memiliki order, terlepas dari kunjungan aktif atau status akhir kunjungan itu.
 
 ---
 
@@ -48,7 +49,7 @@ Seluruh otorisasi ditegakkan di backend melalui **Laravel Policies** dan **Outle
 
 ## 3. Data Validation & Security Boundaries
 
-1. **Otoritas Harga & Tarif di Server (`R-041`, `R-047`):** Klien hanya mengirim ID produk/opsi dan kuantitas. Server menghitung ulang `subtotal`, `service_charge`, `tax_amount`, `rounding_adjustment`, dan `grand_total` dari tarif terbaru, lalu mengembalikan `409 CATALOG_CHANGED` bila ada selisih saat submit.
+1. **Otoritas Harga & Tarif di Server (`R-041`, `R-047`):** Token penawaran terenkripsi dan terautentikasi oleh Laravel, terikat pada kunjungan, metode pembayaran, keranjang dan rincian yang dihitung server. Server menghitung ulang dari katalog dan tarif terkini saat submit. `409 CATALOG_CHANGED` meminta konfirmasi harga baru atau koreksi pilihan. Nominal dari browser tidak dipakai untuk pencatatan keuangan.
 2. **Proteksi Web & API:**
    - CSRF token Inertia pada `routes/web.php`, escaping Vue 3 (tanpa `v-html`), dan *parameterized queries*.
    - Verifikasi signature webhook QRIS memakai *constant-time comparison* (`hash_equals`) serta penolakan `401` bila signature tidak valid.
@@ -64,6 +65,7 @@ Seluruh otorisasi ditegakkan di backend melalui **Laravel Policies** dan **Outle
 
 - **Target Performa (`AC-066`):** $\ge 95\%$ tiket tampil di KDS dalam $\le 3$ detik sejak pemicu sah pada koneksi normal; p95 latency endpoint $< 300\text{ ms}$; `Model::preventLazyLoading(! app()->isProduction())` untuk mencegah N+1 query.
 - **Reliability & Pemulihan Koneksi (`R-033`, `AC-044`):** Keranjang tamu dipertahankan di sesi/storage browser; mutasi kritis memakai `Idempotency-Key`; layar staf & HP menampilkan status koneksi dan waktu pembaruan terakhir, otomatis beralih ke *fallback polling* saat WebSocket putus, dan melakukan `router.reload()` saat pulih.
+- **Otorisasi Reverb:** Permintaan langganan private memakai sesi dan CSRF. Staf diperiksa berdasarkan outlet, izin dan versi token sesi. Pesanan tamu memakai kredensial kunjungan pemilik. Semua siaran M2 hanya membawa sinyal muat ulang, sehingga langganan yang sebelumnya sah tidak menerima data operasional setelah izin akses HTTP dicabut.
 - **Aksesibilitas (`R-053`, `AC-070`):** Semua status memakai label teks eksplisit (bukan warna saja), UI HP mendukung pembesaran teks tanpa memotong tombol konfirmasi, dan layar kasir mendukung navigasi penuh dengan keyboard.
 
 ---

@@ -2,25 +2,81 @@
 
 use App\Http\Controllers\ApprovalController;
 use App\Http\Controllers\AvailabilityController;
+use App\Http\Controllers\CashDrawerController;
 use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\GuestOrderController;
+use App\Http\Controllers\OrderRecoveryController;
 use App\Http\Controllers\OutletController;
+use App\Http\Controllers\OutletPaymentDeadlineController;
+use App\Http\Controllers\PosController;
+use App\Http\Controllers\PosPaymentController;
+use App\Http\Controllers\ProductionBoardController;
+use App\Http\Controllers\ReceiptController;
+use App\Http\Controllers\ScreenChannelController;
 use App\Http\Controllers\StaffController;
 use App\Http\Controllers\StaffSessionController;
 use App\Http\Controllers\TableController;
 use App\Http\Middleware\EnsureUserTokenVersionMatches;
+use App\Http\Middleware\ResolveGuestTableSession;
 use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'Welcome')->name('home');
 Route::get('/login', [StaffSessionController::class, 'create'])->middleware('guest')->name('login');
 Route::post('/login', [StaffSessionController::class, 'store'])->middleware(['guest', 'throttle:6,1'])->name('staff.login');
 Route::get('/q/{qrToken}', [TableController::class, 'scan'])->where('qrToken', '[a-f0-9]{64}')
-    ->middleware('throttle:60,1')->name('tables.scan');
+    ->middleware('throttle:60,1')->block()->name('tables.scan');
+Route::get('/menu', [TableController::class, 'menu'])->middleware(ResolveGuestTableSession::class)
+    ->block()->name('guest.menu');
+Route::post('/orders/quote', [GuestOrderController::class, 'quote'])
+    ->middleware(['throttle:guest-checkout', ResolveGuestTableSession::class])->block()->name('guest.orders.quote');
+Route::post('/orders', [GuestOrderController::class, 'store'])
+    ->middleware(['throttle:guest-checkout', ResolveGuestTableSession::class, 'idempotent'])->block()->name('guest.orders.store');
+Route::get('/orders/{order:public_id}', [GuestOrderController::class, 'show'])->block()->name('guest.orders.show');
+Route::get('/orders/{order:public_id}/receipt', [ReceiptController::class, 'guest'])->block()->name('guest.orders.receipt');
+Route::post('/orders/{order:public_id}/cancel', [OrderRecoveryController::class, 'cancel'])
+    ->middleware('throttle:guest-checkout')->block()->name('guest.orders.cancel');
+Route::post('/orders/{order:public_id}/reorder/quote', [OrderRecoveryController::class, 'guest'])
+    ->middleware(['throttle:guest-checkout', ResolveGuestTableSession::class])->block()->name('guest.orders.reorder-quote');
+Route::post('/orders/{order:public_id}/reorder', [OrderRecoveryController::class, 'guest'])
+    ->middleware(['throttle:guest-checkout', ResolveGuestTableSession::class, 'idempotent'])->block()->name('guest.orders.reorder');
+Route::post('/broadcasting/auth', ScreenChannelController::class)
+    ->middleware('throttle:120,1')->block()->name('screens.authorize');
 
 Route::middleware(['auth', EnsureUserTokenVersionMatches::class])->group(function (): void {
     Route::post('/logout', [StaffSessionController::class, 'destroy'])->name('staff.logout');
     Route::get('/staff', [OutletController::class, 'workspace'])->name('staff.workspace');
+    Route::get('/pos', [PosController::class, 'index'])->name('pos.index');
+    Route::get('/pos/orders/{order:public_id}/receipt', [ReceiptController::class, 'pos'])->name('pos.orders.receipt');
+    Route::post('/pos/orders/{order:public_id}/receipt/print', [ReceiptController::class, 'recordPrint'])
+        ->middleware('throttle:30,1')->name('pos.orders.receipt-print');
+    Route::post('/pos/orders/quote', [PosController::class, 'quote'])->name('pos.orders.quote');
+    Route::post('/pos/orders', [PosController::class, 'store'])->middleware('idempotent')->name('pos.orders.store');
+    Route::post('/pos/orders/{order:public_id}/reorder/quote', [OrderRecoveryController::class, 'pos'])->name('pos.orders.reorder-quote');
+    Route::post('/pos/orders/{order:public_id}/reorder', [OrderRecoveryController::class, 'pos'])
+        ->middleware('idempotent')->name('pos.orders.reorder');
+    Route::post('/pos/orders/{order:public_id}/start-payment', [PosPaymentController::class, 'start'])
+        ->middleware('idempotent')->name('pos.orders.start-payment');
+    Route::post('/pos/orders/{order:public_id}/confirm-payment', [PosPaymentController::class, 'confirm'])
+        ->middleware('idempotent')->name('pos.orders.confirm-payment');
+    Route::post('/pos/orders/{order:public_id}/resolve-review', [PosPaymentController::class, 'review'])
+        ->middleware('idempotent')->name('pos.orders.resolve-review');
+    Route::post('/pos/pay-at-outlet-deadline/extend', OutletPaymentDeadlineController::class)->middleware('idempotent')->name('pos.deadline.extend');
+    Route::post('/pos/shifts/open', [CashDrawerController::class, 'open'])->name('pos.shifts.open');
+    Route::post('/pos/shifts/movements', [CashDrawerController::class, 'movement'])->middleware('idempotent')->name('pos.shifts.movements');
+    Route::post('/pos/shifts/close', [CashDrawerController::class, 'close'])->name('pos.shifts.close');
+    Route::get('/kds', [ProductionBoardController::class, 'index'])->defaults('board', 'kds')->name('kds.index');
+    Route::get('/delivery', [ProductionBoardController::class, 'index'])->defaults('board', 'delivery')->name('delivery.index');
+    Route::get('/pos/production', [ProductionBoardController::class, 'index'])->defaults('board', 'pos')->name('pos.production');
+    Route::post('/kds/tickets/{ticket:public_id}/{action}', [ProductionBoardController::class, 'kitchen'])
+        ->whereIn('action', ['claim', 'ready', 'takeover'])->name('kds.tickets.action');
+    Route::post('/kds/tickets/{ticket:public_id}/items/{ticketItem}/flag-issue', [ProductionBoardController::class, 'flagIssue'])
+        ->whereNumber('ticketItem')->name('kds.tickets.flag-issue');
+    Route::post('/delivery/tickets/{ticket:public_id}/{action}', [ProductionBoardController::class, 'delivery'])
+        ->whereIn('action', ['claim', 'handoff', 'return-ready', 'deliver', 'takeover'])->name('delivery.tickets.action');
+    Route::post('/pos/production/{ticket:public_id}/move', [ProductionBoardController::class, 'move'])->name('pos.production.move');
 
     Route::post('/pos/service-status', [OutletController::class, 'serviceStatus'])->name('pos.service-status');
+    Route::post('/pos/tables/{table}/clear-session', [TableController::class, 'clearSessions'])->name('pos.tables.clear-session');
     Route::patch('/pos/catalog/availability', [AvailabilityController::class, 'update'])->name('pos.availability');
     Route::patch('/kds/catalog/availability', [AvailabilityController::class, 'update'])->name('kds.availability');
     Route::post('/pos/approvals', [ApprovalController::class, 'store'])->middleware('idempotent')->name('pos.approvals');

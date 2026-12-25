@@ -11,6 +11,7 @@ use App\Domains\Identity\AuditLog;
 use App\Domains\Identity\AuditWriter;
 use App\Domains\Outlet\Outlet;
 use App\Domains\Outlet\OutletPricingVersion;
+use App\Events\ScreenChanged;
 use App\Models\User;
 use App\Support\Rounding;
 use Illuminate\Http\RedirectResponse;
@@ -40,17 +41,19 @@ class OutletController extends Controller
 
         return Inertia::render('OutletWorkspace', [
             'outlet' => $outlet->only(['name', 'timezone', 'is_service_open', 'service_paused_reason',
-                'tax_rate_bps', 'service_charge_bps', 'rounding_mode', 'pricing_config_version',
+                'tax_rate_bps', 'service_charge_bps', 'tax_includes_service', 'rounding_mode', 'pricing_config_version',
                 'pay_later_enabled', 'pay_later_max_amount', 'pay_later_max_active_per_session']),
             'manager' => $manager,
+            'outletId' => $outlet->getKey(),
             'initialPanel' => $panel,
             'canOperatePos' => Gate::allows('operatePos', $outlet),
             'canOperateBar' => Gate::allows('operateBar', $outlet),
+            'canDeliver' => Gate::allows('deliver', $outlet),
             'staff' => $manager
                 ? User::query()->where('outlet_id', $actor->outlet_id)->orderBy('name')
                     ->get(['public_id', 'name', 'email', 'role', 'is_active', 'can_deliver'])
                 : [],
-            'tables' => $manager
+            'tables' => Gate::allows('operatePos', $outlet)
                 ? $outlet->tables()->orderBy('table_number')->get(['public_id', 'table_number', 'is_active', 'qr_version'])
                 : [],
             'categories' => $manager ? Category::query()->where('outlet_id', $actor->outlet_id)->orderBy('sort_order')->get() : [],
@@ -84,6 +87,7 @@ class OutletController extends Controller
             'timezone' => ['required', 'timezone'],
             'tax_rate_bps' => ['required', 'integer', 'between:0,10000'],
             'service_charge_bps' => ['required', 'integer', 'between:0,10000'],
+            'tax_includes_service' => ['sometimes', 'required', 'boolean'],
             'rounding_mode' => ['required', Rule::enum(Rounding::class)],
             'pay_later_enabled' => ['required', 'boolean'],
             'pay_later_max_amount' => [Rule::requiredIf($request->boolean('pay_later_enabled')), 'nullable', 'integer', 'min:1'],
@@ -94,7 +98,7 @@ class OutletController extends Controller
             $locked = Outlet::query()->whereKey($outlet->getKey())->lockForUpdate()->firstOrFail();
             $previous = OutletPricingVersion::query()->where('outlet_id', $locked->getKey())->orderByDesc('version')->first();
             $locked->fill($data);
-            $pricingFields = ['tax_rate_bps', 'service_charge_bps', 'rounding_mode'];
+            $pricingFields = ['tax_rate_bps', 'service_charge_bps', 'tax_includes_service', 'rounding_mode'];
             $pricingChanged = $locked->isDirty($pricingFields);
 
             if ($previous === null || $pricingChanged) {
@@ -103,6 +107,7 @@ class OutletController extends Controller
                 OutletPricingVersion::query()->create([
                     'tax_rate_bps' => $locked->getAttribute('tax_rate_bps'),
                     'service_charge_bps' => $locked->getAttribute('service_charge_bps'),
+                    'tax_includes_service' => $locked->getAttribute('tax_includes_service'),
                     'rounding_mode' => $locked->getAttribute('rounding_mode'),
                     'outlet_id' => $locked->getKey(),
                     'version' => $version,
@@ -116,6 +121,7 @@ class OutletController extends Controller
 
             if ($changes !== []) {
                 $audit->record($actor, 'outlet.settings_updated', $locked, $changes);
+                ScreenChanged::catalog((int) $outlet->getKey());
             }
         });
 
@@ -140,6 +146,7 @@ class OutletController extends Controller
                 'service_status_changed_at' => now(),
             ]);
             $audit->record($actor, 'outlet.service_status_changed', $locked, ['is_service_open' => $locked->is_service_open], $data['reason']);
+            ScreenChanged::catalog((int) $outlet->getKey());
         });
 
         return back();

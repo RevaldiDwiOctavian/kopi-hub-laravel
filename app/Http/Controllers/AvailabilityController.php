@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Domains\Catalog\ModifierOption;
 use App\Domains\Catalog\Product;
 use App\Domains\Identity\AuditWriter;
+use App\Events\ScreenChanged;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,6 +28,7 @@ class AvailabilityController extends Controller
         ]);
 
         DB::transaction(function () use ($actor, $data, $audit): void {
+            $actor->outlet()->lockForUpdate()->firstOrFail();
             $model = $data['kind'] === 'product' ? Product::class : ModifierOption::class;
             $record = $model::query()->where('outlet_id', $actor->outlet_id)->whereKey($data['id'])->lockForUpdate()->firstOrFail();
             $record->setAttribute('is_available', $data['is_available']);
@@ -38,6 +40,7 @@ class AvailabilityController extends Controller
 
                 $record->save();
                 $audit->record($actor, 'catalog.availability_changed', $record, $record->only(['is_available']));
+                ScreenChanged::catalog((int) $actor->outlet_id);
             }
         });
 

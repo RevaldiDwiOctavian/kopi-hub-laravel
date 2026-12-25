@@ -2,13 +2,22 @@
 
 namespace App\Domains\Ordering;
 
+use App\Domains\Outlet\Table;
+use App\Domains\Payment\Payment;
+use App\Domains\Payment\Receipt;
 use App\Support\HasPublicId;
+use Carbon\CarbonImmutable;
 use Database\Factories\OrderFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
+/**
+ * @property CarbonImmutable $placed_at
+ * @property CarbonImmutable|null $payment_expires_at
+ */
 class Order extends Model
 {
     /** @use HasFactory<OrderFactory> */
@@ -40,6 +49,30 @@ class Order extends Model
     public function items(): HasMany
     {
         return $this->hasMany(OrderItem::class);
+    }
+
+    /** @return BelongsTo<Table, $this> */
+    public function table(): BelongsTo
+    {
+        return $this->belongsTo(Table::class);
+    }
+
+    /** @return HasMany<Payment, $this> */
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class);
+    }
+
+    /** @return HasOne<Payment, $this> */
+    public function latestPayment(): HasOne
+    {
+        return $this->hasOne(Payment::class)->latestOfMany();
+    }
+
+    /** @return HasOne<Receipt, $this> */
+    public function receipt(): HasOne
+    {
+        return $this->hasOne(Receipt::class);
     }
 
     /** @return BelongsTo<Order, $this> */

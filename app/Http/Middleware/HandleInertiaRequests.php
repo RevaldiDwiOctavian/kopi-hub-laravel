@@ -42,6 +42,24 @@ class HandleInertiaRequests extends Middleware
                 'user' => $request->user()?->only(['public_id', 'name', 'email', 'role']),
             ],
             'notice' => fn () => $request->session()->get('status'),
+            'liveConnection' => fn () => $this->liveConnection($request),
+        ];
+    }
+
+    /** @return array{key: string, host: string, port: int, secure: bool}|null */
+    private function liveConnection(Request $request): ?array
+    {
+        $key = config('broadcasting.connections.reverb.key');
+
+        if (config('broadcasting.default') !== 'reverb' || ! is_string($key) || $key === '') {
+            return null;
+        }
+
+        return [
+            'key' => $key,
+            'host' => (string) (config('live-screen.host') ?: $request->getHost()),
+            'port' => (int) (config('live-screen.port') ?: $request->getPort()),
+            'secure' => (config('live-screen.scheme') ?: $request->getScheme()) === 'https',
         ];
     }
 }

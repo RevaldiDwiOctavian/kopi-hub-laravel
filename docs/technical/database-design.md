@@ -70,7 +70,7 @@ erDiagram
 - **`outlets`**:
   - `id` (PK), `public_id` (unique), `name`, `timezone`
   - `is_service_open` (bool), `service_paused_reason` (nullable text), `service_status_changed_by` (FK `users`), `service_status_changed_at` (`TIMESTAMPTZ`) — kontrol buka/jeda layanan (`R-026`, `R-046`)
-  - `tax_rate_bps` (int), `service_charge_bps` (int), `rounding_mode` (`NONE | NEAREST_100 | DOWN_100 | UP_100`), `pricing_config_version` (int) — konfigurasi tarif & pembulatan (`R-047`)
+  - `tax_rate_bps` (int), `service_charge_bps` (int), `tax_includes_service` (bool, default subtotal), `rounding_mode` (`NONE | NEAREST_100 | DOWN_100 | UP_100`), `pricing_config_version` (int). Dasar pajak dan tarif disimpan pada `outlet_pricing_versions` dan snapshot order (`R-047`).
   - `pay_at_outlet_default_minutes` (int, default `15`), `pay_at_outlet_active_minutes` (nullable int), `pay_at_outlet_extended_until` (nullable `TIMESTAMPTZ`) — perpanjangan & pemulihan otomatis durasi bayar di outlet (`D-007`–`D-011`)
   - `pay_later_enabled` (bool), `pay_later_max_amount` (nullable `BIGINT` — batas nominal per pesanan yang dapat diinput/diubah manajer), `pay_later_max_active_per_session` (int, default `3` — batas pesanan Bayar belakangan aktif per sesi meja, dapat disesuaikan manajer) — pengaman Bayar belakangan (`BLG-01`, `OQ-P1-02`)
   - `created_at`, `updated_at`
@@ -143,7 +143,7 @@ erDiagram
 - **`cash_drawer_shifts`**:
   - `id` (PK), `public_id` (unique), `outlet_id` (FK), `drawer_code` (varchar default `'MAIN'`), `opened_by_user_id` (FK `users`), `closed_by_user_id` (nullable FK `users`), `status` (`OPEN | CLOSED`), `opening_balance` (`BIGINT`), `expected_cash_balance` (nullable `BIGINT`), `actual_cash_counted` (nullable `BIGINT`), `variance_amount` (nullable `BIGINT`), `variance_reason` (nullable text), `handover_snapshot` (`JSONB` — tagihan terbuka, `NEEDS_REVIEW`, & refund tertunda saat serah terima `R-042`), `opened_at`, `closed_at`
 - **`cash_movements`**:
-  - `id` (PK), `outlet_id` (FK), `cash_shift_id` (FK `cash_drawer_shifts`), `movement_type` (`CASH_IN | CASH_OUT | POST_CLOSE_ADJUSTMENT`), `amount` (`BIGINT`), `reason` (text NOT NULL), `actor_user_id` (FK `users`), `created_at` (`TIMESTAMPTZ`)
+  - `id` (PK), `outlet_id` (FK), `cash_shift_id` (FK `cash_drawer_shifts`), `movement_type` (`CASH_IN | CASH_OUT | POST_CLOSE_ADJUSTMENT`), `amount` (`BIGINT`), `reason` (text NOT NULL), `actor_user_id` (FK `users`), `created_at` (`TIMESTAMPTZ`), `idempotency_key` (hash nullable, unik per shift jika terisi). Koreksi setelah tutup menambah entri bertanda tanpa mengubah saldo dan snapshot saat penutupan.
 - **`bad_debt_write_offs`**:
   - `id` (PK), `outlet_id` (FK), `order_id` (FK), `approval_request_id` (FK `approval_requests`), `requested_by_user_id` (FK `users`), `approved_by_user_id` (FK `users`), `amount` (`BIGINT`), `reason` (text), `approved_at` (`TIMESTAMPTZ`)
 
@@ -157,6 +157,8 @@ erDiagram
 | --- | --- | --- |
 | `orders (outlet_id, short_code)` | `order_status = 'OPEN'` | Kode singkat unik di antara pesanan aktif lintas shift (`R-043`). |
 | `payments (order_id)` | `status = 'CONFIRMED'` | Maksimal 1 pembayaran terkonfirmasi per pesanan (`R-029`, `AC-040`, `BLG-06`). |
+| `payments (order_id)` | Metode POS, `status IN ('IN_PROGRESS', 'NEEDS_REVIEW')`, dan bukan `RECONCILIATION_ONLY` | Satu percobaan penerimaan POS aktif per order, meski terminal memilih metode berbeda. |
+| `payments (order_id, idempotency_key)` | Metode POS dan kunci terisi | Kunci mulai pembayaran tidak dapat menciptakan percobaan lain untuk order yang sama. |
 | `payments (gateway_provider, gateway_reference_id)` | `gateway_reference_id IS NOT NULL` | Satu transaksi gateway hanya memicu satu record pembayaran. |
 | `payment_webhook_events (provider, external_event_id)` | — (Full Unique) | Webhook retry penyedia QRIS hanya diproses satu kali (`R-038`). |
 | `production_tickets (order_id)` | `ticket_type = 'PRIMARY'` | Maksimal tepat 1 tiket produksi utama per pesanan (`R-037`, `AC-054`). |
@@ -167,8 +169,10 @@ erDiagram
 ### Constraint tambahan C-01 sampai C-06
 
 - Unik pada order asal untuk `replacement_reason = 'PAID_PRICE_INCREASE'`. Aksi pengganti memeriksa refund penuh selesai dan menyimpan satu hasil, termasuk bila dua perangkat memakai key berbeda.
+- Unik pada order asal untuk `replacement_reason IN ('EXPIRED_REORDER', 'CANCELLED_CORRECTION')`. Pembatalan dan validasi dana mengunci order asal. Pembuatan pengganti memakai lock outlet dan order asal, sehingga kasir dan pelanggan berbagi satu pengganti walaupun kunci kirim berbeda.
 - Unik pada `(gateway_provider, merchant_attempt_ref)` untuk QRIS. Maksimal satu percobaan yang masih payable atau belum pasti per order. Tandai verifikasi dana eksternal terpisah sebagai `RECONCILIATION_ONLY` dan jangan isi status `CONFIRMED` yang diperuntukkan bagi pelunasan order.
 - Unik pada `receipts.order_id` dan `receipts.payment_id`. Satu efek refund per `refunds.approval_request_id` dan keterkaitan order/pembayaran sumber yang sama.
+- Penerbitan struk menyimpan snapshot item, rincian biaya, meja, nama outlet dan pembayaran terkonfirmasi. Permintaan cetak hanya menaikkan `print_count` dan memperbarui `last_printed_at` dalam satu operasi pada baris struk. Hasil printer fisik tidak mengubah data transaksi.
 - Percobaan pembayaran atau pencairan tunai yang sudah dimulai merujuk shift aktual. Koreksi status dengan bukti dan identitas aksi. Simpan pencatatan pemohon pembatalan, versi tiket, item target dan hasil konfirmasi pengantar.
 - Kuota refund dihitung dengan menjumlahkan `WAITING_WITHDRAWAL`, `APPROVED_PENDING_DISBURSEMENT`, `DISBURSEMENT_IN_PROGRESS`, `DISBURSEMENT_NEEDS_REVIEW` dan `COMPLETED` untuk pembayaran sumber. `VOIDED` melepaskan kuota. Pengecekan kuota dan tulis komitmen memakai lock order yang sama.
 

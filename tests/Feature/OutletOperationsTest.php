@@ -131,10 +131,11 @@ it('prints local QR and rejects the old token after rotation', function () {
         ->component('TableQr')->where('tableNumber', '07')
         ->where('qrImage', fn (string $value) => str_starts_with($value, 'data:image/svg+xml;base64,'))
         ->etc());
-    $this->get(route('tables.scan', $oldToken))->assertOk();
+    $this->get(route('tables.scan', $oldToken))->assertRedirect(route('guest.menu'));
     $this->post(route('manager.tables.rotate', $table))->assertRedirect();
     $this->get(route('tables.scan', $oldToken))->assertNotFound();
-    $this->get(route('tables.scan', $table->refresh()->getAttribute('qr_token')))->assertOk();
+    $this->get(route('tables.scan', $table->refresh()->getAttribute('qr_token')))
+        ->assertRedirect(route('guest.menu'));
     $this->assertDatabaseHas('audit_logs', ['action' => 'table.qr_rotated']);
     $this->assertDatabaseHas('guest_sessions', ['table_id' => $table->getKey(), 'status' => 'ENDED', 'end_reason' => 'QR_ROTATED']);
 });

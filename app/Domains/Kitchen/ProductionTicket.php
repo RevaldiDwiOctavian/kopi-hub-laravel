@@ -3,6 +3,7 @@
 namespace App\Domains\Kitchen;
 
 use App\Domains\Ordering\Order;
+use App\Domains\Outlet\Table;
 use App\Support\HasPublicId;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -33,6 +34,12 @@ class ProductionTicket extends Model
     public function order(): BelongsTo
     {
         return $this->belongsTo(Order::class);
+    }
+
+    /** @return BelongsTo<Table, $this> */
+    public function table(): BelongsTo
+    {
+        return $this->belongsTo(Table::class);
     }
 
     /** @return HasMany<TicketItem, $this> */

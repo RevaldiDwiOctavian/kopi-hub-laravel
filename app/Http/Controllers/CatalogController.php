@@ -7,6 +7,7 @@ use App\Domains\Catalog\ModifierGroup;
 use App\Domains\Catalog\ModifierOption;
 use App\Domains\Catalog\Product;
 use App\Domains\Identity\AuditWriter;
+use App\Events\ScreenChanged;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
@@ -35,6 +36,7 @@ class CatalogController extends Controller
         $data = $request->validate($this->rules($entity, $actor->outlet_id, $request->boolean('is_required')));
 
         DB::transaction(function () use ($actor, $entity, $model, $id, $data, $audit): void {
+            $actor->outlet()->lockForUpdate()->firstOrFail();
             $query = $model::query()->where('outlet_id', $actor->outlet_id);
             $record = $id === null ? new $model : $query->lockForUpdate()->findOrFail($id);
             $record->fill([...Arr::except($data, ['modifier_group_ids']), 'outlet_id' => $actor->outlet_id]);
@@ -50,6 +52,7 @@ class CatalogController extends Controller
             }
 
             $audit->record($actor, 'catalog.'.($id === null ? 'created' : 'updated'), $record, ['entity' => $entity]);
+            ScreenChanged::catalog((int) $actor->outlet_id);
         });
 
         return back();

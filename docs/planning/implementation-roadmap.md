@@ -50,6 +50,7 @@ flowchart LR
   - Alur end-to-end `Scan QR -> Order Bayar Belakangan -> KDS -> Delivery` lulus verifikasi lintas browser HP + tablet.
   - Uji latensi Bayar belakangan di layar KDS dan uji alih tugas AC-068 lulus. Pengukuran tiga jalur dilengkapi setelah M4 dan diverifikasi pada uji shift M6.
   - `composer ci:check` lulus 100%.
+- **Bukti lokal saat ini:** Checkout Bayar belakangan, KDS, antar, tracker, otorisasi Reverb, pembaruan katalog/jeda dan pemulihan socket sudah diverifikasi. Pada Chromium dengan Reverb dan antrean PostgreSQL, 20 dari 20 tiket muncul dalam 3 detik, dengan p95 866 ms. Ini bukti loopback. Verifikasi fisik HP/tablet, jaringan outlet, dan uji tiga jalur belum tercakup dan tetap bagian dari kesiapan pilot.
 
 ---
 
@@ -60,6 +61,12 @@ flowchart LR
 - **Tasks:** `TASK-034`, `TASK-018`, `TASK-019`, `TASK-022`, `TASK-021`, `TASK-020`, `TASK-014`, `TASK-015` *(8 task `P0`)*.
 - **Dependencies:** `M1`, `M2` selesai.
 - **Expected Result:** Kasir membuka laci, menerima pembayaran pesanan dari HP (`Bayar di outlet`) sehingga tiket terbit ke KDS, melunasi tagihan `Bayar belakangan` tanpa menerbitkan tiket ulang (`R-037`), memperpanjang tenggat antrean, mencetak struk, dan menutup shift dengan serah terima tagihan terbuka.
+- **Bukti slice pertama:** TASK-034 dan TASK-018 lulus lokal untuk laci, serah terima, pengelompokan/cari pesanan, dan pembuatan walk-in. Pembayaran POS, penerbitan struk dan tiket prabayar, penanganan expiry, batal serta pesan ulang masih mengikuti task M3 terkait.
+- **Bukti slice pembayaran:** TASK-019 lulus lokal untuk mulai dan konfirmasi pembayaran POS. Penguncian dua terminal, penerimaan tunai pada laci aktual, snapshot struk dan tiket prabayar diuji di PostgreSQL. Resolusi pemeriksaan, penjadwalan kedaluwarsa, cetak struk, batal, dan pesan ulang belum masuk bukti slice ini.
+- **Bukti slice tenggat dan pemeriksaan:** TASK-021 dan TASK-020 lulus lokal untuk perpanjangan, pemulihan durasi, expiry Bayar di outlet dan resolusi POS berdasarkan bukti.
+- **Bukti slice pemulihan pesanan:** TASK-014 dan TASK-015 lulus lokal untuk pembatalan sebelum bayar dan pesan ulang setelah kedaluwarsa. Pembatalan tidak mendahului pembayaran yang sedang berjalan. Kasir dan pelanggan yang mengonfirmasi bersamaan memperoleh satu pesanan pengganti yang sama.
+- **Bukti slice struk:** TASK-022 lulus lokal untuk akses struk pelanggan dan POS, cetak 58/80 mm melalui Chromium ke PDF, serta cetak ulang tanpa transaksi tambahan.
+- **Hasil gerbang M3:** Delapan task lulus lokal. Skenario Bayar di outlet, Bayar belakangan, dan walk-in berjalan hingga rekonsiliasi laci dengan selisih nol. AC-055 untuk POS lulus dan `composer ci:check` lulus dengan 79 tes dan 1.048 assertion di PostgreSQL 18.7. Bukti GitHub Actions untuk revisi M3 dan hasil printer fisik outlet masih terbuka. [Bukti lokal M3](mvp-backlog.md#bukti-struk-dan-gerbang-lokal-m3)
 - **Testing Strategy:**
   - Feature tests PostgreSQL untuk konfirmasi ganda 2 terminal (`AC-040`), wajib laci `OPEN` untuk tunai (`AC-059`), partial unique index 1 shift `OPEN` (`AC-041`), `Carbon::setTestNow` untuk expiry 15m/perpanjangan/auto-reset (`AC-008`, `AC-010`, `AC-011`), batal mandiri (`AC-027`), pesan ulang (`AC-020`), dan rekonsiliasi shift (`AC-032`).
 - **Definition of Done:**

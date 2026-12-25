@@ -3,9 +3,16 @@
 namespace App\Domains\Ordering;
 
 use App\Domains\Outlet\Table;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * @property int $table_id
+ * @property int $qr_version_at_scan
+ * @property string $status
+ * @property CarbonImmutable $expires_at
+ */
 class GuestSession extends Model
 {
     const UPDATED_AT = null;

@@ -23,17 +23,19 @@ Middleware fondasi M1 meneruskan UUID yang valid atau membuat UUID baru, lalu me
 ## 2. Daftar Endpoint per Surface
 
 ### 2.1 Guest QR Ordering (`/q/...`, `/menu`, `/orders/...`)
-Akses tanpa login (`R-010`), dilindungi middleware `ResolveGuestTableSession` (cookie `HttpOnly`, `SameSite=Lax`, terikat `guest_sessions.session_token_hash`).
+Akses tanpa login (`R-010`). Cookie sesi Laravel `HttpOnly` dan `SameSite=Lax` merujuk kredensial kunjungan per browser. Middleware `ResolveGuestTableSession` memeriksa kredensial terhadap `guest_sessions.session_token_hash`.
 
 | Method & Route | Middleware / Auth | Fungsi Utama & Aturan Bisnis |
 | --- | --- | --- |
 | `GET /q/{qrToken}` | Public | Validasi `tables.qr_token` aktif; buat/perbarui `guest_sessions` (`ACTIVE`); redirect ke `/menu`. QR yang telah diganti ditolak (`R-027`). |
 | `GET /menu` | `guest.session` | Mengirim status layanan outlet (`R-026`), info meja aktif, kategori, produk, modifier, serta status ketersediaan manual terkini (`D-018`). |
-| `POST /orders` | `guest.session`, `outlet.open`, `idempotent` | Validasi ulang meja, status layanan, harga/pajak/pembulatan, ketersediaan item, serta batas `Bayar belakangan` (`R-041`, `BLG-01`). Menolak `403 TABLE_SESSION_ENDED` jika sesi meja sudah `ENDED` (`OQ-P1-03`). |
+| `POST /orders/quote` | `guest.session`, pembatas browser/IP | Menghitung ringkasan berisi item dan rincian harga tanpa membuat pesanan. Token terenkripsi berlaku lima menit dan terikat pada kunjungan, keranjang, metode pembayaran, serta hasil harga dari server. |
+| `POST /orders` | `guest.session`, pembatas browser/IP, `Idempotency-Key` | Memerlukan `quote_token`. Validasi ulang meja, layanan, harga, ketersediaan dan batas Bayar belakangan sebelum membuat pesanan. Menolak `403 TABLE_SESSION_ENDED` untuk pesanan baru pada kunjungan yang berakhir. Retry dengan kunci dan isi yang sama mengembalikan pesanan asal. |
 | `GET /orders/{order:public_id}` | `guest.session` (pemilik sesi) | Pelacakan status pembayaran dan produksi secara terpisah (`R-012`) serta daftar pesanan sesi saat ini (`R-044`). Tetap bisa diakses walau sesi sudah `ENDED` (`R-044`). |
 | `POST /orders/{order:public_id}/qris` | Sesi pemilik dan Idempotency-Key. Kembalikan ID percobaan, status dan payload QR jika sudah tersedia. Saat timeout, kembalikan status hasil belum pasti untuk referensi yang sama. QR baru hanya tersedia setelah percobaan lama terselesaikan. |
-| `POST /orders/{order:public_id}/cancel` | `guest.session` (pemilik sesi) | Pembatalan mandiri sebelum bayar khusus jalur `PAY_AT_OUTLET_PREPAID` jika belum ada transaksi `IN_PROGRESS`/`NEEDS_REVIEW` (`R-016`); mengembalikan item untuk diisi ke keranjang. |
-| `POST /orders/{order:public_id}/reorder` | `guest.session` (pemilik sesi), `outlet.open`, `idempotent` | Pesan ulang dari pesanan kedaluwarsa (`R-009`) jika sesi masih `ACTIVE` dan tidak ada pembayaran tertunda. |
+| `POST /orders/{order:public_id}/cancel` | Kredensial browser pemilik | Membatalkan pesanan `PAY_AT_OUTLET_PREPAID` yang masih terbuka dan belum dibayar sebelum tenggat. Dana, percobaan pembayaran tertunda, atau tiket yang sudah ada menahan pembatalan. Respons `recovery_url` membuka keranjang pemulihan terpisah. Retry pembatalan membaca hasil asal. |
+| `POST /orders/{order:public_id}/reorder/quote` | Kredensial browser pemilik; kunjungan aktif pada meja asal untuk penawaran baru | Memeriksa ulang isi `items` dan harga untuk pesanan kedaluwarsa atau pembatalan mandiri. Mengembalikan `quote` atau `replacement_id` bila pengganti sudah dibuat. |
+| `POST /orders/{order:public_id}/reorder` | Kredensial browser pemilik, `Idempotency-Key`, kunjungan aktif pada meja asal untuk pesanan baru | Terima `items` dan `quote_token` terbaru. Buat tepat satu order pengganti tertaut. Saat harga berubah, kirim `409 CATALOG_CHANGED` untuk persetujuan penawaran baru. |
 | `GET /orders/{order:public_id}/receipt` | `guest.session` / Staff | Menampilkan struk digital & layout browser print 58mm/80mm (`R-025`, `OQ-P1-05`). |
 
 ### 2.2 POS Kasir (`/pos/...`)
@@ -42,24 +44,26 @@ Akses: `auth`, peran `CASHIER` atau `MANAGER`.
 | Method & Route | Fungsi Utama & Aturan Bisnis |
 | --- | --- |
 | `GET /pos` | Daftar kerja kasir (`R-028`): pencarian `short_code`, filter meja, kelompok `Menunggu Bayar`, `Tagihan Terbuka`, `Perlu Diperiksa`, `Riwayat`, serta status shift laci aktif. |
-| `POST /pos/orders` | Membuat pesanan makan di tempat dari konter POS (`R-019`, dengan `created_by_user_id` terisi). |
-| `POST /pos/orders/{order:public_id}/start-payment` | Sebelum menerima dana, kirim metode pembayaran dan Idempotency-Key. Untuk tunai, identifikasi laci aktif. Server memeriksa tenggat terakhir dan mengembalikan percobaan aktif beserta ID/status. Respons membedakan pemilik percobaan yang boleh menerima dana dari terminal kedua yang hanya melihat hasil atau merekonsiliasi bukti (C-03). |
-| `POST /pos/orders/{order:public_id}/confirm-payment` | Kirim `attempt_public_id`, jumlah diterima dan bukti yang tersedia. Konfirmasi persis sekali, termasuk pada pemeriksaan yang memenuhi syarat. Jalur prabayar menghasilkan satu tiket, sedangkan pelunasan Bayar belakangan hanya mencatat dana dan struk. |
-| `POST /pos/orders/{order:public_id}/resolve-review` | Kirim ID percobaan, keputusan dan bukti. `CONFIRMED_PAID` hanya untuk order OPEN yang memenuhi syarat. `RELEASED_UNPAID` memerlukan verifikasi dana nihil. `REFUND_REQUIRED` mengarahkan penerimaan sah pada order terminal atau lainnya yang tidak dapat melunasi order ke pengajuan refund. |
+| `POST /pos/orders/quote` | Menghitung harga dari katalog dan tarif yang juga dipakai menu tamu. Terima `table_id` (ULID) dan `items`; penawaran terikat ke kasir, meja, dan rincian harga. |
+| `POST /pos/orders` | Terima `table_id`, `items`, `quote_token`, dan header `Idempotency-Key`. Buat pesanan makan di tempat dengan `created_by_user_id` terisi dan status `UNPAID`. Ulang kirim dengan kunci dan isi yang sama mengembalikan pesanan asal. Setelah harga berubah, `409 CATALOG_CHANGED` meminta persetujuan penawaran terbaru. Pembayaran dan pemicu tiket prabayar mengikuti TASK-019. |
+| `POST /pos/orders/{order:public_id}/start-payment` | Kirim `method`, header `Idempotency-Key`, dan `shift_id` (ULID) khusus tunai. Server memeriksa tenggat setelah memperoleh lock yang diperlukan. Respons memuat `attempt_public_id`, `status`, `amount_due`, `can_collect`, dan `can_confirm`. Sesi lain memperoleh percobaan yang sama tanpa instruksi menerima dana (C-03). |
+| `POST /pos/orders/{order:public_id}/confirm-payment` | Kirim `attempt_public_id`, `method`, `amount_tendered`, `external_proof_ref` bila tersedia, dan `Idempotency-Key`. Konfirmasi dari sesi asal menggunakan percobaan dan laci yang sudah terikat. Kiriman ulang dengan rincian yang sama membaca hasil asal. Pelunasan prabayar menerbitkan satu tiket. Pelunasan Bayar belakangan mempertahankan tiket yang sudah ada. |
+| `POST /pos/orders/{order:public_id}/resolve-review` | Terima `attempt_public_id`, `decision`, `evidence` dan `Idempotency-Key`. `CONFIRMED_PAID` dan `REFUND_REQUIRED` juga memerlukan `amount_received` dan `received_at` serta menerima `external_proof_ref` bila tersedia. `STILL_UNCERTAIN` menyimpan bukti dan tetap menahan penagihan. `RELEASED_UNPAID` hanya dipilih setelah dana dipastikan nihil. |
 | `POST /pos/orders/{order:public_id}/move-table` | Pindah meja tujuan antar sebelum `DELIVERED` (`R-027`); memperbarui `orders.table_id` & `production_tickets.table_id`. |
 | `POST /pos/orders/{order:public_id}/correct-same-price` | Koreksi opsi berharga sama atas persetujuan pelanggan sebelum `BREWING` dimulai (`R-017`). |
-| `POST /pos/orders/{order:public_id}/reorder` | Membantu pesan ulang dari kode kedaluwarsa (`R-009`, `idempotent`). |
+| `POST /pos/orders/{order:public_id}/reorder/quote` | Menawarkan isi dan harga terkini untuk pesanan kedaluwarsa di outlet staf pada meja asal. |
+| `POST /pos/orders/{order:public_id}/reorder` | Terima `items`, `quote_token`, dan `Idempotency-Key`. Pesanan pengganti memakai kode dan tenggat baru. Bila kasir dan pelanggan mengonfirmasi sumber yang sama, keduanya menerima `replacement_id` yang sama. |
 | `POST /pos/tables/{table}/clear-session` | **Tombol "Kosongkan Meja" (`OQ-P1-03` Opsi 2):** Mengakhiri `guest_sessions` `ACTIVE` pada meja tersebut (`end_reason = STAFF_CLEARED_TABLE`) tanpa memutus akses lacak/lunas pesanan aktif (`R-044`). |
 | `POST /pos/service-status` | Menjeda atau melanjutkan penerimaan pesanan baru dengan alasan wajib (`R-026`, `R-046`). |
-| `POST /pos/pay-at-outlet-deadline/extend` | Memperpanjang durasi bayar di outlet saat antrean panjang tanpa persetujuan manajer (`D-010`, `D-011`). |
+| `POST /pos/pay-at-outlet-deadline/extend` | Terima `duration_minutes` (sejak kode diterbitkan), `period_minutes` (dari sekarang), `reason`, dan `Idempotency-Key`. Perpanjangan berlaku untuk pesanan baru dan pesanan yang masih menunggu bayar. Retry dengan kunci yang sama membaca hasil asal. Saat periode selesai, pesanan baru memakai durasi default tanpa menunggu scheduler (`D-010`, `D-011`). |
 | `POST /pos/approvals` | Mengajukan **Remote Approval** ke Manajer (`TICKET_CORRECTION`, `REFUND`, `REMAKE`, `BAD_DEBT_WRITE_OFF` per `OQ-P1-04`). |
 | `POST /pos/refunds/{refund:public_id}/start-disbursement` | Identifikasi metode dan laci OPEN aktual untuk tunai, lalu catat identitas aksi sebelum dana dipindahkan. Refund menunggu penarikan ditolak. |
 | `POST /pos/refunds/{refund:public_id}/disburse` | Catat satu hasil percobaan pencairan dengan bukti penyerahan aktual. Jika hasil belum pasti, bayar ulang ditahan hingga rekonsiliasi. |
 | `POST /pos/refunds/{refund:public_id}/resolve-disbursement` | Cocokkan identitas pencairan dan bukti untuk menyelesaikan refund atau melepaskan percobaan yang dipastikan belum memindahkan dana. |
 | `POST /pos/orders/{order:public_id}/replacement` | Buat pengganti koreksi harga setelah refund penuh selesai. Validasi persetujuan pelanggan, versi penawaran dan ketersediaan. Sertakan referensi asal dan Idempotency-Key. |
-| `POST /pos/shifts/open` | Buka shift laci kasir dengan saldo awal (`R-021`, `R-030`). |
-| `POST /pos/shifts/movements` | Catat mutasi kas non-penjualan (`CASH_IN`/`CASH_OUT`) dengan alasan wajib (`R-030`). |
-| `POST /pos/shifts/close` | Hitung fisik, catat alasan selisih, dan serah terima tagihan terbuka/tertunda (`R-021`, `R-042`). |
+| `POST /pos/shifts/open` | Terima `opening_balance` dan `drawer_code` opsional (default `MAIN`). Shift kedua pada laci yang sama ditolak (`R-021`, `R-030`). |
+| `POST /pos/shifts/movements` | Terima ULID `shift_id`, `type`, `amount`, `reason`, dan `Idempotency-Key`. Mutasi `CASH_IN`/`CASH_OUT` membutuhkan shift terbuka. Manajer dapat menambahkan `POST_CLOSE_ADJUSTMENT` bertanda positif atau negatif pada shift yang sudah ditutup. |
+| `POST /pos/shifts/close` | Terima ULID `shift_id`, `actual_cash_counted`, dan `reason` wajib bila berbeda dari saldo buku. Server menghitung ulang saat memegang lock shift, menyimpan snapshot serah terima, dan menolak penutupan jika hasil penerimaan atau pencairan tunai masih tidak pasti. |
 | `PATCH /pos/catalog/availability` | Mengubah status `Tersedia`/`Habis` manual produk atau opsi modifier (`R-001`, `R-002`). |
 
 ### 2.3 KDS Barista (`/kds/...`)
@@ -71,6 +75,7 @@ Akses: `auth`, peran `BARISTA` (atau `MANAGER`).
 | `POST /kds/tickets/{ticket:public_id}/claim` | Menandai `BREWING` secara atomik (`R-014`, `R-031`). |
 | `POST /kds/tickets/{ticket:public_id}/ready` | Menandai seluruh item tiket siap antar (`READY`, `delivery_status = WAITING_PICKUP`, `R-014`). Ditolak bila masih ada item bermasalah yang belum diselesaikan (`R-032`). |
 | `POST /kds/tickets/{ticket:public_id}/items/{ticketItem}/flag-issue` | Menandai item bermasalah + alasan wajib (`R-032`) dan mengirim notifikasi ke POS kasir. |
+| `POST /kds/tickets/{ticket:public_id}/takeover` | Manajer mengalihkan tiket yang sedang diracik ke barista aktif. Wajib `staff_id` (ULID), `revision`, dan `reason`. Progres dan waktu mulai diracik dipertahankan. |
 | `PATCH /kds/catalog/availability` | Mengubah status `Tersedia`/`Habis` manual di bar (`R-001`, `R-002`). |
 
 ### 2.4 Staf Antar (`/delivery/...`)
@@ -81,9 +86,12 @@ Akses: `auth`, pengguna aktif dengan `can_deliver = true` atau peran `MANAGER` (
 | `GET /delivery` | Daftar tiket siap antar (`WAITING_PICKUP`) dan yang sedang dibawa (`DELIVERING`). |
 | `POST /delivery/tickets/{ticket:public_id}/claim` | Mengambil tiket (`DELIVERING`, atomic claim `R-045`). |
 | `POST /delivery/tickets/{ticket:public_id}/handoff` | Serah terima tiket ke staf antar lain yang berwenang beserta riwayat (`R-045`). |
+| `POST /delivery/tickets/{ticket:public_id}/takeover` | Manajer mengalihkan tugas pengantar yang sedang membawa tiket kepada petugas berwenang. Wajib `staff_id` (ULID), `revision`, dan `reason`. |
 | `POST /delivery/tickets/{ticket:public_id}/return-ready` | Mengembalikan tiket ke `WAITING_PICKUP` beserta alasan wajib bila pelanggan belum ditemukan (`R-045`). |
 | `POST /delivery/tickets/{ticket:public_id}/deliver` | Penyerahan biasa oleh pengantar aktif dengan revisi tiket dan tujuan terkini. Jika ada instruksi penarikan, gunakan aksi hasil pengantaran. |
 | `POST /delivery/tickets/{ticket:public_id}/resolve-withdrawal` | Pengantar aktif mengirim ID persetujuan, revisi tiket, hasil `WITHDRAWN` atau `ALREADY_DELIVERED`, dan catatan bukti. Efek sesuai C-06 dicatat sekali. |
+
+Mutasi KDS, pengantaran, dan pemindahan tujuan membawa `revision` dan mengembalikan `204` jika berhasil. `409 TICKET_CHANGED` meminta layar memuat revisi terbaru. Selama ada penarikan yang belum diputuskan, aksi operasional biasa diblokir. Di M2, `GET /pos/production` memperlihatkan tiket dan masalah item kepada staf POS. `POST /pos/production/{ticket:public_id}/move` menerima `table_id` (ULID), `revision`, dan `reason` untuk memperbarui tujuan satu pesanan yang sudah memiliki tiket utama. Layar POS pembayaran mengikuti M3.
 
 ### 2.5 Panel Manajer (`/manager/...`)
 Akses: `auth`, peran `MANAGER`.
@@ -111,36 +119,46 @@ Akses: `auth`, peran `MANAGER`.
 
 Login staf tersedia di `GET/POST /login` dan panel operasional staf di `GET /staff`. Panel manajer memakai `GET /manager/outlet/settings`, `/manager/staff`, `/manager/tables`, `/manager/catalog`, `/manager/approvals`, dan `/manager/audit-logs`. Gunakan `GET /manager/tables/{table}/print` untuk mencetak QR aktif. Endpoint pemindaian memvalidasi token dan menampilkan nomor meja. Pembentukan sesi tamu dan checkout mengikuti M2.
 
+### Menu tamu M2
+
+`GET /menu` mengirim `tableNumber`, `sessionActive`, `cartScope`, `outletName`, `serviceOpen`, `pauseReason`, dan `categories` melalui Inertia. Untuk sesi aktif, `categories` berisi kategori outlet aktif dengan produk aktif, harga dasar dalam Rupiah, status ketersediaan, serta grup pilihan dengan batas minimum dan maksimum. Opsi aktif yang habis tetap ditampilkan bersama statusnya. ID produk memakai `public_id` dan respons menu saat ini membawa ID lokal grup serta opsi sebagai string angka. `cartScope` memisahkan penyimpanan browser per kunjungan dan tidak memberi hak akses ke endpoint. Sesi yang berakhir memperoleh katalog kosong dan perlu memindai QR aktif lagi.
+
+### Otorisasi langganan layar M2
+
+`POST /broadcasting/auth` menerima `socket_id` dan `channel_name` di bawah proteksi CSRF sesi browser. Channel staf memerlukan akun aktif, outlet yang sama, versi token sesi yang berlaku, dan peran yang sesuai. Channel tracker hanya diberikan kepada browser yang memegang kredensial kunjungan pemilik. Respons sukses memuat otorisasi Pusher protocol. Langganan yang ditolak mengembalikan `403`. Event `screen.changed` memicu pembacaan ulang, sedangkan data operasional tetap berasal dari endpoint masing-masing layar.
+
 Antrean persetujuan M1 menyimpan pengajuan dan keputusan beserta audit. M5 mengintegrasikan eksekusi koreksi, pembatalan, refund, racik ulang dan penutupan kerugian. Guard penerimaan pesanan baru dan pemeriksaan pilihan katalog tersedia sebagai kontrak domain untuk integrasi checkout.
 
 ## 3. Contoh Skema Request & Response Kritis
 
-### 3.1 Submit Pesanan Tamu (`POST /orders`)
+### 3.1 Penawaran Harga dan Submit Pesanan Tamu
+
+Kirim `payment_flow` dan `items` ke `POST /orders/quote`. Produk memakai ULID `public_id`. Setiap ID opsi adalah string angka yang merepresentasikan `modifier_options.id`. Respons berisi `quote_token`, `expires_at`, `items`, dan `pricing`. Tampilkan rincian harga dari respons untuk disetujui pelanggan. Saat dikirim ke `POST /orders`, sertakan keranjang dan pilihan pembayaran yang sama serta token yang disetujui.
 ```json
 // Request Headers: Idempotency-Key: 9b2c...
 {
-  "payment_flow": "PAY_AT_OUTLET_PREPAID",
+  "payment_flow": "PAY_LATER_POSTPAID",
+  "quote_token": "…",
   "items": [
     {
       "product_id": "01J...",
       "quantity": 1,
       "notes": "Es sedikit",
-      "modifier_option_ids": ["01J_ICE", "01J_OAT"]
+      "modifier_option_ids": ["21", "34"]
     }
   ]
 }
 ```
-- **Sukses:** Redirect Inertia ke `/orders/{public_id}` dengan detail pesanan, `short_code`, `pricing_snapshot`, dan `payment_expires_at`.
-- **Konflik Harga/Ketersediaan (`409 Conflict` / Inertia Error Bag, per `R-041`):**
+- **Sukses:** Request JSON menerima `public_id` dan `tracker_url`; request web menerima redirect `303` ke tracker. Tracker memuat kode, rincian pesanan, dan tenggat bila ada. Pada M2, layar tamu menawarkan Bayar belakangan. Bayar di outlet dan QRIS mengikuti integrasi M3 dan M4.
+- **Konflik Harga/Ketersediaan (`409 CATALOG_CHANGED`, `R-041`):** Bila keranjang masih dapat dipesan, respons menyertakan `quote` baru yang harus dikonfirmasi. Bila pilihan sudah tidak tersedia, respons menyertakan `changes` dengan indeks baris, ID produk, nama jika tersedia dan kode alasan per baris. Token dengan tanda autentikasi tidak valid atau milik kunjungan lain menghasilkan `422 QUOTE_INVALID`. Selama konflik ini belum terselesaikan, pesanan dan tiket belum dibuat.
 ```json
 {
   "code": "CATALOG_CHANGED",
   "message": "Harga atau ketersediaan item berubah sebelum pesanan dikirim.",
   "correlation_id": "req_...",
   "changes": [
-    { "product_id": "01J...", "reason": "OPTION_UNAVAILABLE", "option_name": "Susu Oat" }
-  ],
-  "refreshed_pricing": { "subtotal": 30000, "tax_amount": 3000, "grand_total": 33000 }
+    { "line": 0, "product_id": "01J...", "name": "Latte", "reason": "ITEM_OR_OPTIONS_UNAVAILABLE" }
+  ]
 }
 ```
 
@@ -156,9 +174,19 @@ Antrean persetujuan M1 menyimpan pengajuan dan keputusan beserta audit. M5 mengi
 ```
 - Nilai `method` yang valid: `CASH`, `EDC_DEBIT`, `EDC_CREDIT`, `STATIC_QRIS_POS` (`OQ-P1-05`).
 - Untuk metode nontunai (`EDC_DEBIT`, `EDC_CREDIT`, `STATIC_QRIS_POS`), `amount_tendered` bernilai sama dengan `amount_due` dan `external_proof_ref` mencatat nomor referensi bukti yang tersedia (`R-020`).
+- Hasil konfirmasi memuat `change_amount`, `receipt_public_id` dan `receipt_number`. Nomor struk lokal berbentuk `KH-` diikuti ULID order. Snapshot struk menyimpan harga dan rincian item pada waktu pelunasan.
+- Percobaan baru ditolak saat tenggat tercapai. Konfirmasi dari sesi asal boleh selesai sesudah tenggat jika percobaan sudah dimulai tepat waktu, order tetap terbuka, dan percobaan masih `IN_PROGRESS`. Saat terminal lain memeriksa percobaan yang belum pasti setelah tenggat, percobaan masuk `NEEDS_REVIEW`. Penyelesaian pemeriksaan tersebut mengikuti TASK-020.
+
+Untuk `CONFIRMED_PAID`, `amount_received` adalah uang yang diterima sebelum kembalian untuk tunai, atau nilai pembayaran aktual untuk nontunai. Order harus masih `OPEN`, belum dilunasi, serta cocok dengan nominal dan waktu yang diketahui. Untuk `REFUND_REQUIRED`, laporkan dana bersih yang terverifikasi diterima. Aksi ini mencatat dana untuk rekonsiliasi dan mengajukan persetujuan refund dengan referensi percobaan asal. Pesanan terminal tetap terminal. Jalur ini tidak menerbitkan struk penjualan, tiket, atau pencairan dana.
 
 ### 3.3 Webhook QRIS (`POST /api/webhooks/qris/{provider}`)
 - Verifikasi request asli mengikuti autentikasi penyedia yang dipilih. Bentuk ACK mengikuti kontrak vendor dan dikirim setelah hasil atau pekerjaan pemulihan tersimpan. Event selesai dapat diakui sebagai duplikat. Event pending atau gagal diteruskan ke pemulihan. Request tidak sah ditolak dengan 401.
+
+### 3.4 Struk digital dan cetak POS
+
+- `GET /orders/{order:public_id}/receipt` menampilkan snapshot struk untuk browser pemilik pesanan, termasuk setelah kunjungan meja berakhir. Pesanan tanpa struk dan pesanan browser lain mengembalikan 404.
+- `GET /pos/orders/{order:public_id}/receipt` menampilkan snapshot dan penghitung cetak untuk kasir atau manajer outlet pesanan. Pelacak pelanggan dan detail pesanan POS menampilkan tautan jika struk sudah tersedia. Halaman struk memakai `Cache-Control: private, no-store`.
+- `POST /pos/orders/{order:public_id}/receipt/print` memakai otorisasi POS yang sama, menerima `{"width":58}` atau `{"width":80}`, dan mengembalikan `{"print_count":1}` dengan nilai terbaru. Aplikasi membuka dialog cetak setelah permintaan tercatat. Penghitung mencatat permintaan dari aplikasi. Keberhasilan printer fisik diperiksa operator.
 
 ---
 

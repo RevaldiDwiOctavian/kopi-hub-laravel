@@ -37,6 +37,8 @@
   2. Memulihkan durasi default Bayar di outlet ke `15 menit` saat `pay_at_outlet_extended_until` berakhir (`D-011`).
   3. Mengakhiri `guest_sessions` yang melewati TTL idle (`OQ-P1-03`).
 
+Untuk pengujian lokal, jalankan `php artisan schedule:work` di terminal tersendiri. `orders:expire-outlet-payments` berjalan tiap menit dan memproses Bayar di outlet. Penolakan mulai bayar pada tenggat dan pemulihan durasi untuk pesanan baru tetap diperiksa setiap permintaan. Kedaluwarsa QRIS mengikuti integrasi M4.
+
 ---
 
 ## 4. Laravel Reverb & Laravel Echo (+ Wajib Fallback Polling)
@@ -46,11 +48,14 @@
   - `private-outlet.{outletId}.pos` — order baru, pembayaran QRIS masuk, item bermasalah bar, dan status *Remote Approval*.
   - `private-outlet.{outletId}.delivery` — tiket siap antar dan serah terima pengantar.
   - `private-outlet.{outletId}.manager` — pengajuan *Remote Approval* baru.
-  - `guest-order.{orderPublicId}` — status pembayaran dan progres produksi/antar untuk HP tamu (terotorisasi oleh `guest_sessions`).
-  - `outlet.{outletId}.catalog` — status ketersediaan manual (`Tersedia`/`Habis`) dan jeda layanan.
+  - `private-guest-order.{orderPublicId}` — pemicu muat ulang tracker untuk browser pemilik kunjungan, termasuk setelah kunjungan berakhir.
+  - `outlet.{outletId}.catalog` — pemicu muat ulang katalog, status layanan, dan hak pemesanan; channel publik ini hanya mengirim sinyal kosong.
+- Semua channel M2 menerima `screen.changed` setelah transaksi berhasil commit. Pesan tidak membawa rincian pesanan, staf, katalog, atau pembayaran. Aplikasi membaca ulang data lewat rute HTTP yang tetap memeriksa sesi dan kewenangan.
+- **Konfigurasi:** Atur `BROADCAST_CONNECTION=reverb`, isi `REVERB_APP_ID`, `REVERB_APP_KEY`, dan `REVERB_APP_SECRET`, lalu tentukan host internal `REVERB_HOST` serta host browser `REVERB_PUBLIC_HOST`. `REVERB_ALLOWED_ORIGINS` berisi daftar hostname frontend yang dipisahkan koma. Browser menerima key publik dan alamat socket. ID dan secret server tidak dikirim ke browser. Skalabilitas Redis tetap nonaktif untuk pilot.
 - **Wajib Fallback (`R-033`):**
-  - Reverb berjalan sebagai satu proses persisten (`reverb:start`) di balik Nginx WSS proxy.
-  - Jika Echo mendeteksi `disconnected` atau `reconnecting`, UI wajib menampilkan indikator koneksi terputus + waktu pembaruan terakhir, mengaktifkan *fallback polling* ringan, dan menjalankan *full state reload* (`router.reload()`) saat koneksi pulih.
+  - Jalankan `php artisan reverb:start` dalam proses persisten dan `php artisan queue:work database --sleep=1 --tries=3 --backoff=2` untuk mengirim event. Pada pilot, proxy WSS meneruskan WebSocket dari browser ke Reverb. Gunakan konfigurasi HTTPS/WSS eksternal dan batasi origin ke hostname pilot.
+  - Bila langganan Echo terputus, layar aktif memeriksa server setiap 2,5 detik saat HTTP masih tersedia. Layar memperlihatkan status koneksi dan waktu sinkronisasi terakhir. Saat langganan kembali aktif, `router.reload()` mengambil seluruh state. Pemeriksaan ringan setiap sekitar 20 detik saat push sehat membantu menangkap event yang tertinggal ketika worker bermasalah.
+  - Refresh otomatis membawa `X-KopiHub-Refresh` agar polling menu tidak memperpanjang masa idle kunjungan tamu.
 
 ---
 

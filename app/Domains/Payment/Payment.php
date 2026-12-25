@@ -3,10 +3,12 @@
 namespace App\Domains\Payment;
 
 use App\Domains\Ordering\Order;
+use App\Domains\Shift\CashDrawerShift;
 use App\Support\HasPublicId;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Payment extends Model
 {
@@ -38,5 +40,17 @@ class Payment extends Model
     public function refunds(): HasMany
     {
         return $this->hasMany(Refund::class);
+    }
+
+    /** @return BelongsTo<CashDrawerShift, $this> */
+    public function cashShift(): BelongsTo
+    {
+        return $this->belongsTo(CashDrawerShift::class, 'cash_shift_id');
+    }
+
+    /** @return HasOne<Receipt, $this> */
+    public function receipt(): HasOne
+    {
+        return $this->hasOne(Receipt::class);
     }
 }

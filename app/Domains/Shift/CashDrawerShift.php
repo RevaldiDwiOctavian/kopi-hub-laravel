@@ -3,9 +3,14 @@
 namespace App\Domains\Shift;
 
 use App\Support\HasPublicId;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property CarbonImmutable $opened_at
+ * @property CarbonImmutable|null $closed_at
+ */
 class CashDrawerShift extends Model
 {
     use HasPublicId;

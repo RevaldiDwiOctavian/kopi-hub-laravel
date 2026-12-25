@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Domains\Identity\ApprovalRequest;
 use App\Domains\Identity\AuditWriter;
 use App\Domains\Ordering\Order;
+use App\Events\ScreenChanged;
 use App\Http\Middleware\HandleIdempotencyKey;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
@@ -53,6 +54,7 @@ class ApprovalController extends Controller
                 'payload' => ['idempotency_key' => $key],
             ]);
             $audit->record($actor, 'approval.requested', $approval, reason: $data['reason']);
+            ScreenChanged::approval((int) $actor->outlet_id);
         });
 
         return back();
@@ -90,6 +92,7 @@ class ApprovalController extends Controller
                 'decision_note' => $data['reason'] ?? null,
             ]);
             $audit->record($actor, 'approval.decided', $locked, ['status' => $status], $data['reason'] ?? null);
+            ScreenChanged::approval((int) $actor->outlet_id);
         });
 
         return back();

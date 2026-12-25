@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { Form, Head } from '@inertiajs/vue3';
+import { Form, Head, Link } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import CatalogEditor from '@/components/OutletCatalogEditor.vue';
+import LiveConnectionStatus from '@/components/LiveConnectionStatus.vue';
+import { useLiveScreen } from '@/lib/useLiveScreen';
 import { logout } from '@/routes/staff';
 import { update as saveSettings } from '@/routes/manager/settings';
 import {
@@ -20,8 +22,15 @@ import {
     availability as posAvailability,
     serviceStatus,
     approvals as requestApproval,
+    production as posProduction,
+    index as cashierPos,
 } from '@/routes/pos';
-import { availability as barAvailability } from '@/routes/kds';
+import {
+    availability as barAvailability,
+    index as kdsIndex,
+} from '@/routes/kds';
+import { index as deliveryIndex } from '@/routes/delivery';
+import { clearSession } from '@/routes/pos/tables';
 
 type Choice = {
     id: number;
@@ -87,6 +96,7 @@ const props = defineProps<{
         service_paused_reason: string | null;
         tax_rate_bps: number;
         service_charge_bps: number;
+        tax_includes_service: boolean;
         rounding_mode: string;
         pricing_config_version: number;
         pay_later_enabled: boolean;
@@ -94,8 +104,10 @@ const props = defineProps<{
         pay_later_max_active_per_session: number;
     };
     manager: boolean;
+    outletId: number;
     canOperatePos: boolean;
     canOperateBar: boolean;
+    canDeliver: boolean;
     initialPanel: string;
     categories: Choice[];
     products: MenuItem[];
@@ -106,20 +118,44 @@ const props = defineProps<{
     audit: Audit[];
     notice?: string;
 }>();
+const { mode: liveMode, lastSync } = useLiveScreen(
+    () => [
+        { name: `outlet.${props.outletId}.catalog` },
+        ...(props.manager
+            ? [{ name: `outlet.${props.outletId}.manager`, private: true }]
+            : []),
+        ...(!props.manager && props.canOperatePos
+            ? [{ name: `outlet.${props.outletId}.pos`, private: true }]
+            : []),
+    ],
+    [
+        'outlet',
+        'products',
+        'categories',
+        'groups',
+        'approvals',
+        'tables',
+        'audit',
+    ],
+);
 
 const sections = computed(() => [
     { id: 'service', name: 'Layanan' },
     ...(props.manager
         ? [
               { id: 'settings', name: 'Outlet' },
-              { id: 'tables', name: 'Meja & QR' },
               { id: 'catalog', name: 'Katalog' },
               { id: 'people', name: 'Staf' },
               { id: 'audit', name: 'Audit' },
           ]
         : []),
     { id: 'availability', name: 'Ketersediaan' },
-    ...(props.canOperatePos ? [{ id: 'approvals', name: 'Persetujuan' }] : []),
+    ...(props.canOperatePos
+        ? [
+              { id: 'tables', name: props.manager ? 'Meja & QR' : 'Meja' },
+              { id: 'approvals', name: 'Persetujuan' },
+          ]
+        : []),
 ]);
 const section = ref(props.initialPanel);
 const activeSection = computed(
@@ -182,6 +218,27 @@ if (typeof window !== 'undefined') {
                 class="flex flex-wrap gap-1 self-start md:flex-col"
                 aria-label="Operasi outlet"
             >
+                <Link
+                    v-if="canOperatePos"
+                    :href="cashierPos()"
+                    class="m1-neutral"
+                    >POS Kasir</Link
+                >
+                <Link v-if="canOperateBar" :href="kdsIndex()" class="m1-neutral"
+                    >Layar barista</Link
+                >
+                <Link
+                    v-if="canDeliver"
+                    :href="deliveryIndex()"
+                    class="m1-neutral"
+                    >Pengantaran</Link
+                >
+                <Link
+                    v-if="canOperatePos"
+                    :href="posProduction()"
+                    class="m1-neutral"
+                    >Produksi dan meja</Link
+                >
                 <button
                     v-for="item in sections"
                     :key="item.id"
@@ -200,6 +257,7 @@ if (typeof window !== 'undefined') {
             </nav>
 
             <div class="min-w-0 space-y-5">
+                <LiveConnectionStatus :mode="liveMode" :last-sync="lastSync" />
                 <h2 class="text-2xl font-semibold">
                     {{ activeSection?.name }}
                 </h2>
@@ -296,6 +354,18 @@ if (typeof window !== 'undefined') {
                                 required
                         /></label>
                         <label class="m1-field"
+                            >Dasar pajak
+                            <select
+                                name="tax_includes_service"
+                                :value="outlet.tax_includes_service ? '1' : '0'"
+                            >
+                                <option value="0">Subtotal</option>
+                                <option value="1">
+                                    Subtotal + biaya layanan
+                                </option>
+                            </select>
+                        </label>
+                        <label class="m1-field"
                             >Pembulatan
                             <select
                                 name="rounding_mode"
@@ -350,10 +420,10 @@ if (typeof window !== 'undefined') {
                 </Form>
 
                 <section
-                    v-if="section === 'tables' && manager"
+                    v-if="section === 'tables' && canOperatePos"
                     class="space-y-3"
                 >
-                    <details class="m1-card">
+                    <details v-if="manager" class="m1-card">
                         <summary class="cursor-pointer font-medium">
                             Tambah meja
                         </summary>
@@ -393,6 +463,7 @@ if (typeof window !== 'undefined') {
                             {{ table.is_active ? 'Aktif' : 'Nonaktif' }}
                         </summary>
                         <Form
+                            v-if="manager"
                             :action="editTable(table.public_id)"
                             class="mt-4 space-y-3"
                             v-slot="{ errors, processing }"
@@ -428,7 +499,10 @@ if (typeof window !== 'undefined') {
                                 Simpan meja
                             </button>
                         </Form>
-                        <div class="mt-4 flex flex-wrap items-center gap-3">
+                        <div
+                            v-if="manager"
+                            class="mt-4 flex flex-wrap items-center gap-3"
+                        >
                             <a
                                 v-if="table.is_active"
                                 class="m1-neutral"
@@ -449,6 +523,16 @@ if (typeof window !== 'undefined') {
                                 >QR versi {{ table.qr_version }}</span
                             >
                         </div>
+                        <Form
+                            v-if="table.is_active"
+                            :action="clearSession(table.public_id)"
+                            class="mt-4"
+                            v-slot="{ processing }"
+                        >
+                            <button class="m1-neutral" :disabled="processing">
+                                Kosongkan meja
+                            </button>
+                        </Form>
                     </details>
                 </section>
 

@@ -2,9 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Domains\Catalog\GuestMenu;
 use App\Domains\Identity\AuditWriter;
 use App\Domains\Ordering\GuestSession;
+use App\Domains\Ordering\GuestTableSessions;
+use App\Domains\Ordering\Order;
+use App\Domains\Ordering\OrderRecovery;
 use App\Domains\Outlet\Table;
+use App\Events\ScreenChanged;
+use App\Http\Middleware\ResolveGuestTableSession;
 use App\Models\User;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
@@ -20,6 +26,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 class TableController extends Controller
 {
+    public function __construct(private readonly GuestTableSessions $sessions) {}
+
     public function store(Request $request, AuditWriter $audit): RedirectResponse
     {
         $actor = $this->manager($request);
@@ -43,10 +51,11 @@ class TableController extends Controller
             $locked->update($data);
 
             if (! $locked->is_active) {
-                $this->endSessions($locked, $actor, 'STAFF_CLEARED_TABLE');
+                $this->sessions->endForTable($locked, $actor, 'STAFF_CLEARED_TABLE');
             }
 
             $audit->record($actor, 'table.updated', $locked, $locked->only(['table_number', 'is_active']));
+            ScreenChanged::catalog($locked->outlet_id);
         });
 
         return back();
@@ -62,8 +71,9 @@ class TableController extends Controller
                 'qr_token' => $this->token(),
                 'qr_version' => ((int) $locked->getAttribute('qr_version')) + 1,
             ]);
-            $this->endSessions($locked, $actor, 'QR_ROTATED');
+            $this->sessions->endForTable($locked, $actor, 'QR_ROTATED');
             $audit->record($actor, 'table.qr_rotated', $locked, $locked->only(['qr_version']));
+            ScreenChanged::catalog($locked->outlet_id);
         });
 
         return back();
@@ -85,17 +95,75 @@ class TableController extends Controller
         return $response;
     }
 
-    public function scan(Request $request, string $qrToken): Response
+    public function scan(Request $request, string $qrToken): RedirectResponse
     {
-        $table = Table::query()->where('qr_token', $qrToken)->where('is_active', true)->firstOrFail();
+        $this->sessions->start($request->session(), $qrToken);
 
-        $response = Inertia::render('TableLanding', [
-            'tableNumber' => $table->getAttribute('table_number'),
-        ])->toResponse($request);
-        $response->headers->set('Cache-Control', 'private, no-store');
-        $response->headers->set('Referrer-Policy', 'no-referrer');
+        return to_route('guest.menu')
+            ->header('Cache-Control', 'private, no-store')
+            ->header('Referrer-Policy', 'no-referrer');
+    }
 
-        return $response;
+    public function menu(Request $request, GuestMenu $menu, GuestTableSessions $sessions, OrderRecovery $recovery): \Inertia\Response
+    {
+        $visit = $request->attributes->get(ResolveGuestTableSession::ATTRIBUTE);
+        $table = $visit instanceof GuestSession ? $visit->table()->firstOrFail() : null;
+        $active = $visit instanceof GuestSession && $table->is_active && $this->sessions->canPlaceOrders($visit);
+        $outlet = $active ? $table->outlet()->firstOrFail() : null;
+        $serviceOpen = $outlet !== null && $outlet->is_service_open;
+        $recoveryId = $request->validate(['recovery' => ['nullable', 'ulid']])['recovery'] ?? null;
+        $draft = null;
+
+        if ($recoveryId !== null) {
+            $source = Order::query()->where('public_id', $recoveryId)->firstOrFail();
+            abort_unless($sessions->ownsOrder($request->session(), $source), 404);
+            $draft = [
+                'id' => $source->public_id,
+                'code' => $source->short_code,
+                'tableNumber' => $source->table->table_number,
+                'available' => $active && $table->getKey() === $source->table_id && $recovery->canRecover($source, guest: true),
+                'sameTable' => $active && $table->getKey() === $source->table_id,
+                'lines' => $recovery->draft($source),
+                'replacementId' => $recovery->replacement($source, guest: true)?->public_id,
+            ];
+        }
+
+        return Inertia::render('TableLanding', [
+            'tableNumber' => $table?->getAttribute('table_number'),
+            'sessionActive' => $active,
+            'cartScope' => $active ? hash('sha256', 'cart:'.$visit->getAttribute('session_token_hash')) : null,
+            'outletName' => $outlet?->getAttribute('name'),
+            'outletId' => $outlet?->getKey(),
+            'serviceOpen' => $serviceOpen,
+            'payLaterAvailable' => $outlet !== null && $outlet->getAttribute('pay_later_enabled') && $outlet->getAttribute('pay_later_max_amount') !== null,
+            'pauseReason' => $serviceOpen ? null : $outlet?->getAttribute('service_paused_reason'),
+            'categories' => $outlet ? $menu->forOutlet((int) $outlet->getKey()) : [],
+            'recovery' => $draft,
+            'lastOrderId' => $visit instanceof GuestSession ? Order::query()->where('guest_session_id', $visit->getKey())
+                ->orderByDesc('placed_at')->orderByDesc('id')->value('public_id') : null,
+        ]);
+    }
+
+    public function clearSessions(Request $request, Table $table, AuditWriter $audit): RedirectResponse
+    {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+        abort_unless($actor->outlet_id === $table->outlet_id, 404);
+        Gate::authorize('operatePos', $actor->outlet()->firstOrFail());
+
+        $count = DB::transaction(function () use ($table, $actor, $audit): int {
+            $locked = Table::query()->whereKey($table->getKey())->lockForUpdate()->firstOrFail();
+            $count = $this->sessions->endForTable($locked, $actor, 'STAFF_CLEARED_TABLE');
+
+            if ($count > 0) {
+                $audit->record($actor, 'table.sessions_cleared', $locked, ['ended_sessions' => $count]);
+                ScreenChanged::catalog($locked->outlet_id);
+            }
+
+            return $count;
+        });
+
+        return back()->with('status', $count > 0 ? 'Sesi meja telah diakhiri.' : 'Meja tidak memiliki sesi aktif.');
     }
 
     private function manager(Request $request, ?Table $table = null): User
@@ -126,16 +194,5 @@ class TableController extends Controller
     private function token(): string
     {
         return bin2hex(random_bytes(32));
-    }
-
-    private function endSessions(Table $table, User $actor, string $reason): void
-    {
-        GuestSession::query()->where('table_id', $table->getKey())
-            ->where('status', 'ACTIVE')->update([
-                'status' => 'ENDED',
-                'end_reason' => $reason,
-                'ended_at' => now(),
-                'ended_by_user_id' => $actor->id,
-            ]);
     }
 }
