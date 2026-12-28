@@ -5,6 +5,7 @@ use App\Http\Controllers\AvailabilityController;
 use App\Http\Controllers\CashDrawerController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\GuestOrderController;
+use App\Http\Controllers\GuestQrisController;
 use App\Http\Controllers\OrderRecoveryController;
 use App\Http\Controllers\OutletController;
 use App\Http\Controllers\OutletPaymentDeadlineController;
@@ -32,6 +33,16 @@ Route::post('/orders/quote', [GuestOrderController::class, 'quote'])
 Route::post('/orders', [GuestOrderController::class, 'store'])
     ->middleware(['throttle:guest-checkout', ResolveGuestTableSession::class, 'idempotent'])->block()->name('guest.orders.store');
 Route::get('/orders/{order:public_id}', [GuestOrderController::class, 'show'])->block()->name('guest.orders.show');
+Route::middleware('throttle:guest-checkout')->group(function (): void {
+    Route::post('/orders/{order:public_id}/qris', [GuestQrisController::class, 'start'])
+        ->middleware('idempotent')->block()->name('guest.orders.qris.start');
+    Route::get('/orders/{order:public_id}/qris', [GuestQrisController::class, 'show'])
+        ->block()->name('guest.orders.qris.show');
+    Route::post('/orders/{order:public_id}/qris/simulate-paid', [GuestQrisController::class, 'simulatePaid'])
+        ->block()->name('guest.orders.qris.simulate-paid');
+    Route::post('/orders/{order:public_id}/qris/reconcile', [GuestQrisController::class, 'reconcile'])
+        ->block()->name('guest.orders.qris.reconcile');
+});
 Route::get('/orders/{order:public_id}/receipt', [ReceiptController::class, 'guest'])->block()->name('guest.orders.receipt');
 Route::post('/orders/{order:public_id}/cancel', [OrderRecoveryController::class, 'cancel'])
     ->middleware('throttle:guest-checkout')->block()->name('guest.orders.cancel');

@@ -5,11 +5,17 @@ namespace App\Domains\Payment;
 use App\Domains\Ordering\Order;
 use App\Domains\Shift\CashDrawerShift;
 use App\Support\HasPublicId;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
+/**
+ * @property CarbonImmutable|null $qris_expires_at
+ * @property CarbonImmutable|null $provider_paid_at
+ * @property CarbonImmutable $initiated_at
+ */
 class Payment extends Model
 {
     use HasPublicId;

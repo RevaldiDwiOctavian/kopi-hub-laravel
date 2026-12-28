@@ -8,6 +8,8 @@ use App\Domains\Ordering\GuestSession;
 use App\Domains\Ordering\OrderRecovery;
 use App\Domains\Ordering\OutletPaymentDeadlines;
 use App\Domains\Payment\PosPayments;
+use App\Domains\Payment\QrisSimulation;
+use App\Domains\Payment\ReconcileSimulatedQris;
 use App\Domains\Shift\DrawerOperations;
 use App\Models\User;
 use App\Support\BusinessConflict;
@@ -17,6 +19,76 @@ use Illuminate\Support\Str;
 use Tests\CreatesPilotOrders;
 
 uses(CreatesPilotOrders::class);
+
+it('serializes simultaneous simulated QRIS requests onto one attempt', function () {
+    ['order' => $order] = $this->createPilotOrder();
+    $order->update(['payment_flow' => 'QRIS_PREPAID', 'payment_expires_at' => null]);
+    $simulation = app(QrisSimulation::class);
+    $original = DB::getDefaultConnection();
+    $first = DB::connection();
+    config(['database.connections.contender' => $first->getConfig()]);
+    $second = DB::connection('contender');
+    $second->statement("SET lock_timeout TO '250ms'");
+
+    try {
+        $first->beginTransaction();
+        $attempt = $simulation->start($order);
+        DB::setDefaultConnection('contender');
+        expect(fn () => $simulation->start($order))->toThrow(QueryException::class, '55P03');
+        $first->commit();
+
+        $retry = $simulation->start($order);
+        expect($retry->public_id)->toBe($attempt->public_id)
+            ->and($retry->merchant_attempt_ref)->toBe($attempt->merchant_attempt_ref)
+            ->and($second->table('payments')->where('order_id', $order->id)->count())->toBe(1);
+    } finally {
+        DB::setDefaultConnection($original);
+
+        if ($first->transactionLevel() > 0) {
+            $first->rollBack();
+        }
+
+        DB::purge('contender');
+    }
+});
+
+it('reuses one QRIS settlement when two PostgreSQL connections process the paid status', function () {
+    ['order' => $order] = $this->createPilotOrder();
+    $order->update(['payment_flow' => 'QRIS_PREPAID', 'payment_expires_at' => null]);
+    $simulation = app(QrisSimulation::class);
+    $simulation->start($order);
+    $attempt = $simulation->simulatePaid($order);
+    $reconciler = app(ReconcileSimulatedQris::class);
+    $original = DB::getDefaultConnection();
+    $first = DB::connection();
+    config(['database.connections.contender' => $first->getConfig()]);
+    $second = DB::connection('contender');
+    $second->statement("SET lock_timeout TO '250ms'");
+
+    try {
+        $first->beginTransaction();
+        $settled = $reconciler->handle($attempt);
+        $receipt = $settled->receipt()->sole()->public_id;
+        DB::setDefaultConnection('contender');
+        expect(fn () => $reconciler->handle($attempt))->toThrow(QueryException::class, '55P03');
+        $first->commit();
+
+        $retry = $reconciler->handle($attempt);
+        expect($retry->receipt()->sole()->public_id)->toBe($receipt);
+        expect($second->table('payment_webhook_events')->count())->toBe(1);
+        expect($second->table('payments')->where('order_id', $order->id)->where('status', 'CONFIRMED')->count())->toBe(1);
+        expect($second->table('receipts')->where('order_id', $order->id)->count())->toBe(1);
+        expect($second->table('production_tickets')->where('order_id', $order->id)->count())->toBe(1);
+    } finally {
+        DB::setDefaultConnection($original);
+
+        if ($first->transactionLevel() > 0) {
+            $first->rollBack();
+        }
+
+        DB::purge('contender');
+    }
+});
 
 it('serializes overlapping confirmed payments on independent PostgreSQL connections', function () {
     ['order' => $order, 'outlet' => $outlet] = $this->createPilotOrder();

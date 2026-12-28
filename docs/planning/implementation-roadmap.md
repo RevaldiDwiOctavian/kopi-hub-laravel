@@ -81,6 +81,8 @@ flowchart LR
 - **Scope:** Uji satu HP, pencarian percobaan setelah timeout, waktu/status bayar dan jalur refund/rekonsiliasi pada vendor (BL-034). Integrasikan percobaan persisten, status query dan webhook idempoten. C-04/C-05 menempatkan dana sah yang tidak dapat melunasi order asal ke Perlu diperiksa tanpa memicu tiket.
 - **Tasks:** `TASK-016`, `TASK-017` *(2 task `P0`)*.
 - **Dependencies:** `M2`, `M3`, serta **Gerbang Eksternal: Uji Kelayakan 1 HP Calon Penyedia QRIS (`BL-034` / `AC-035`) lulus**.
+- **Slice lokal yang disetujui PO:** TASK-016 dapat diuji dengan simulator Laravel tanpa kredensial vendor. Hasilnya meliputi penyimpanan satu referensi, pemulihan inisialisasi dan status sumber dana simulasi. BL-034 tetap menjadi gerbang sebelum integrasi vendor dan kesiapan pilot QRIS.
+- **Bukti pelunasan simulasi:** TASK-017 memproses bukti bayar lewat satu aksi dan satu inbox. Uji PostgreSQL membuktikan satu pelunasan, struk dan tiket utama pada replay dan persaingan dua koneksi. Dana yang tidak memenuhi syarat tercatat sebagai Perlu Diperiksa. [Kontrak simulator](../technical/api-contract.md#35-simulasi-qris-lokal-task-016-dan-task-017)
 - **Expected Result:** Seluruh **3 alur pembayaran MVP** (`QRIS`, `Bayar di outlet`, `Bayar belakangan`) aktif penuh. Pembayaran QRIS dari HP otomatis menerbitkan tepat 1 tiket KDS & 1 struk, sementara pembayaran terlambat/meragukan tertampung di tab `Perlu Diperiksa`.
 - **Testing Strategy:**
   - Uji PostgreSQL dan fake HTTP untuk timeout, duplikat, webhook/query paralel, mismatch dan order terminal sesuai AC-054/055. Buktikan pengajuan refund yang diperlukan dapat diteruskan ke M5 sebagai kasus tercatat.

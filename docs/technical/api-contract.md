@@ -188,6 +188,14 @@ Untuk `CONFIRMED_PAID`, `amount_received` adalah uang yang diterima sebelum kemb
 - `GET /pos/orders/{order:public_id}/receipt` menampilkan snapshot dan penghitung cetak untuk kasir atau manajer outlet pesanan. Pelacak pelanggan dan detail pesanan POS menampilkan tautan jika struk sudah tersedia. Halaman struk memakai `Cache-Control: private, no-store`.
 - `POST /pos/orders/{order:public_id}/receipt/print` memakai otorisasi POS yang sama, menerima `{"width":58}` atau `{"width":80}`, dan mengembalikan `{"print_count":1}` dengan nilai terbaru. Aplikasi membuka dialog cetak setelah permintaan tercatat. Penghitung mencatat permintaan dari aplikasi. Keberhasilan printer fisik diperiksa operator.
 
+### 3.5 Simulasi QRIS lokal TASK-016 dan TASK-017
+
+- Untuk lingkungan Laravel `local` atau `testing`, aktifkan `QRIS_SIMULATION_ENABLED=true`. Semua endpoint simulator memerlukan sesi browser pemilik pesanan `QRIS_PREPAID` dan mengembalikan 404 saat simulator dinonaktifkan atau di lingkungan produksi. Operasi POST tetap memakai proteksi CSRF web.
+- `POST /orders/{order:public_id}/qris` mewajibkan `Idempotency-Key`, mengambil total dari pesanan, dan menyimpan referensi merchant sebelum membuat payload dummy. Permintaan ulang dengan kunci yang sama atau berbeda memakai percobaan yang sama. Tenggat simulasi adalah 15 menit dari awal percobaan.
+- `GET /orders/{order:public_id}/qris` membaca status simulasi `CREATING`, `PENDING`, `PAID`, atau `EXPIRED`. Kirim ulang POST jika inisialisasi sempat terhenti setelah referensi tersimpan. Payload dummy hanya tersedia pada status `PENDING` dan tidak dapat dibayar di aplikasi bank atau dompet digital.
+- `POST /orders/{order:public_id}/qris/simulate-paid` mencatat bukti simulasi dari nominal percobaan dan waktu server, lalu menjalankan rekonsiliasi. Permintaan sebelum QR siap atau pada tenggat ditolak dengan 409. Pengiriman ulang memakai bukti awal.
+- `POST /orders/{order:public_id}/qris/reconcile` memproses bukti tersimpan, termasuk setelah pemulihan kegagalan proses sebelumnya. Hasil juga memuat `settlement_status` dan `receipt_public_id`. Status sumber `PAID` dapat berdampingan dengan `NEEDS_REVIEW` jika dana tidak dapat melunasi order. `CONFIRMED` merujuk ke satu pelunasan, satu struk dan satu tiket utama. GET status hanya membaca state.
+
 ---
 
 ## 4. Standar Validasi & Error Handling
