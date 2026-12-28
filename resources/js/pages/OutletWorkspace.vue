@@ -18,10 +18,10 @@ import {
     printable,
 } from '@/routes/manager/tables';
 import { approve, reject } from '@/routes/manager/approvals';
+import { shifts as shiftReports } from '@/routes/manager/reports';
 import {
     availability as posAvailability,
     serviceStatus,
-    approvals as requestApproval,
     production as posProduction,
     index as cashierPos,
 } from '@/routes/pos';
@@ -79,6 +79,10 @@ type Approval = {
     reason: string;
     order_code: string | null;
     can_decide: boolean;
+    cancellation_items: { item_id: number; quantity: number; name: string }[];
+    cancellation_outcome: string | null;
+    refund_amount: number | null;
+    refund_evidence: string | null;
 };
 type Audit = {
     id: number;
@@ -179,16 +183,6 @@ const orderTypes = {
     REMAKE: 'Racik ulang',
     BAD_DEBT_WRITE_OFF: 'Tagihan tidak tertagih',
 };
-const approvalKey = ref('');
-function renewApprovalKey() {
-    approvalKey.value = Array.from(
-        crypto.getRandomValues(new Uint8Array(16)),
-        (byte) => byte.toString(16).padStart(2, '0'),
-    ).join('');
-}
-if (typeof window !== 'undefined') {
-    renewApprovalKey();
-}
 </script>
 
 <template>
@@ -818,51 +812,9 @@ if (typeof window !== 'undefined') {
                     v-if="section === 'approvals' && canOperatePos"
                     class="space-y-3"
                 >
-                    <Form
-                        :action="requestApproval()"
-                        :headers="{ 'Idempotency-Key': approvalKey }"
-                        reset-on-success
-                        class="m1-card space-y-3"
-                        @success="renewApprovalKey"
-                        v-slot="{ errors, processing }"
+                    <Link :href="cashierPos()" class="m1-neutral inline-block"
+                        >Buka POS untuk pengajuan baru</Link
                     >
-                        <h3 class="font-semibold">Ajukan persetujuan</h3>
-                        <div class="m1-form-grid">
-                            <label class="m1-field"
-                                >ID pesanan
-                                <input
-                                    name="order_public_id"
-                                    maxlength="26"
-                                    required
-                            /></label>
-                            <label class="m1-field"
-                                >Jenis
-                                <select name="request_type">
-                                    <option
-                                        v-for="(label, value) in orderTypes"
-                                        :key="value"
-                                        :value="value"
-                                    >
-                                        {{ label }}
-                                    </option>
-                                </select></label
-                            >
-                        </div>
-                        <label class="m1-field"
-                            >Alasan
-                            <input name="reason" maxlength="500" required
-                        /></label>
-                        <p
-                            v-if="Object.keys(errors).length"
-                            class="m1-error"
-                            role="alert"
-                        >
-                            {{ Object.values(errors).join(' ') }}
-                        </p>
-                        <button class="m1-primary" :disabled="processing">
-                            Ajukan
-                        </button>
-                    </Form>
                     <div
                         v-for="item in approvals"
                         :key="item.public_id"
@@ -879,6 +831,40 @@ if (typeof window !== 'undefined') {
                         </p>
                         <p class="mt-1 text-sm text-slate-600">
                             {{ item.reason }}
+                        </p>
+                        <p
+                            v-if="item.refund_amount !== null"
+                            class="mt-2 text-sm"
+                        >
+                            Refund Rp{{
+                                item.refund_amount.toLocaleString('id-ID')
+                            }}
+                            · {{ item.refund_evidence }}
+                        </p>
+                        <ul
+                            v-if="item.cancellation_items.length"
+                            class="mt-2 text-sm"
+                        >
+                            <li
+                                v-for="line in item.cancellation_items"
+                                :key="line.item_id"
+                            >
+                                {{ line.quantity }} × {{ line.name }}
+                            </li>
+                        </ul>
+                        <p
+                            v-if="item.cancellation_outcome"
+                            class="mt-2 text-sm"
+                        >
+                            {{
+                                item.cancellation_outcome ===
+                                'WAITING_WITHDRAWAL'
+                                    ? 'Menunggu konfirmasi pengantar'
+                                    : item.cancellation_outcome ===
+                                        'ALREADY_DELIVERED'
+                                      ? 'Sudah diserahkan. Tagihan tetap terbuka.'
+                                      : 'Pembatalan diterapkan'
+                            }}
                         </p>
                         <div
                             v-if="item.can_decide"
@@ -918,6 +904,11 @@ if (typeof window !== 'undefined') {
                 </section>
 
                 <section v-if="section === 'audit' && manager" class="m1-card">
+                    <Link
+                        :href="shiftReports()"
+                        class="mb-3 inline-block underline"
+                        >Laporan shift dan metrik pilot</Link
+                    >
                     <p v-if="audit.length === 0" class="text-sm text-slate-600">
                         Belum ada aktivitas.
                     </p>

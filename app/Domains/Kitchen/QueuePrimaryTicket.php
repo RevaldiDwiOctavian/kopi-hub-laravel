@@ -28,7 +28,7 @@ class QueuePrimaryTicket
                 'order_id' => $locked->getKey(),
                 'table_id' => $locked->getAttribute('table_id'),
                 'ticket_type' => 'PRIMARY',
-                'queued_at' => now(),
+                'queued_at' => now()->format('Y-m-d H:i:s.vP'),
             ]);
 
             foreach ($locked->items()->where('item_status', 'ACTIVE')->get() as $item) {

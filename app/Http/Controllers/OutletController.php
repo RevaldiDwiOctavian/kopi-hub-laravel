@@ -65,6 +65,10 @@ class OutletController extends Controller
                 ->map(fn (ApprovalRequest $approval) => [
                     ...$approval->only(['public_id', 'request_type', 'status', 'reason', 'decision_note']),
                     'order_code' => $approval->order?->getAttribute('short_code'),
+                    'cancellation_items' => $approval->payload['cancellation_items'] ?? $approval->payload['remake_items'] ?? [],
+                    'cancellation_outcome' => $approval->payload['cancellation_outcome'] ?? null,
+                    'refund_amount' => $approval->request_type === 'REFUND' ? ($approval->payload['amount'] ?? null) : ($approval->payload['refund_proposed_amount'] ?? null),
+                    'refund_evidence' => $approval->request_type === 'REFUND' ? ($approval->payload['evidence'] ?? null) : null,
                     'can_decide' => $approval->getAttribute('status') === 'PENDING' && Gate::allows('decide', $approval),
                 ]) : [],
             'audit' => $manager ? AuditLog::query()->where('outlet_id', $actor->outlet_id)

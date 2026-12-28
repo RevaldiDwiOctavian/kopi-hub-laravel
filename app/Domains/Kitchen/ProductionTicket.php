@@ -2,6 +2,7 @@
 
 namespace App\Domains\Kitchen;
 
+use App\Domains\Identity\ApprovalRequest;
 use App\Domains\Ordering\Order;
 use App\Domains\Outlet\Table;
 use App\Support\HasPublicId;
@@ -14,6 +15,8 @@ class ProductionTicket extends Model
     use HasPublicId;
 
     public $timestamps = false;
+
+    protected $dateFormat = 'Y-m-d H:i:s.vP';
 
     protected $guarded = ['id', 'public_id'];
 
@@ -40,6 +43,12 @@ class ProductionTicket extends Model
     public function table(): BelongsTo
     {
         return $this->belongsTo(Table::class);
+    }
+
+    /** @return BelongsTo<ApprovalRequest, $this> */
+    public function pendingCancellation(): BelongsTo
+    {
+        return $this->belongsTo(ApprovalRequest::class, 'pending_cancellation_approval_id');
     }
 
     /** @return HasMany<TicketItem, $this> */

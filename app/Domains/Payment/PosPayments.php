@@ -66,6 +66,11 @@ class PosPayments
                 throw new BusinessConflict('ORDER_NOT_COLLECTIBLE', 'Pesanan tidak dapat ditagih dalam status ini.');
             }
 
+            if ($order->payment_flow === 'PAY_LATER_POSTPAID' && ProductionTicket::query()->where('order_id', $order->id)
+                ->where('ticket_type', 'PRIMARY')->whereNotNull('pending_cancellation_approval_id')->exists()) {
+                throw new BusinessConflict('TICKET_WITHDRAWAL_PENDING', 'Tunggu hasil penarikan sebelum menerima pembayaran.');
+            }
+
             $shift = $method === 'CASH' && $shiftId !== null ? $this->drawers->lock($outlet, $shiftId) : null;
 
             if ($method === 'CASH') {

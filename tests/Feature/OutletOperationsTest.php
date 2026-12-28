@@ -70,7 +70,7 @@ it('records a remote decision once and keeps audit logs append-only', function (
     ['order' => $order, 'outlet' => $outlet] = $this->createPilotOrder();
     $manager = User::factory()->staff($outlet, 'MANAGER')->create();
     $otherManager = User::factory()->staff($outlet, 'MANAGER')->create();
-    $payload = ['order_public_id' => $order->getRouteKey(), 'request_type' => 'REFUND', 'reason' => 'Item salah'];
+    $payload = ['order_public_id' => $order->getRouteKey(), 'request_type' => 'TICKET_CORRECTION', 'reason' => 'Item salah'];
 
     $this->actingAs($manager)->withSession(['token_version' => 0]);
     $this->post(route('pos.approvals'), $payload, ['Idempotency-Key' => 'approval-test'])->assertRedirect();

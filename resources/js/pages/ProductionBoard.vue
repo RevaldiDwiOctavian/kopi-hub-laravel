@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { Head, Link, router, useHttp } from '@inertiajs/vue3';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import LiveConnectionStatus from '@/components/LiveConnectionStatus.vue';
 import { useLiveScreen } from '@/lib/useLiveScreen';
 import { action as kitchenAction, flagIssue } from '@/routes/kds/tickets';
-import { action as deliveryAction } from '@/routes/delivery/tickets';
+import { observe } from '@/routes/kds';
+import {
+    action as deliveryAction,
+    resolveWithdrawal,
+} from '@/routes/delivery/tickets';
 import { move } from '@/routes/pos/production';
 import { workspace } from '@/routes/staff';
 
@@ -20,6 +24,7 @@ type Item = {
 type Ticket = {
     id: string;
     shortCode: string;
+    type: 'PRIMARY' | 'REMAKE';
     tableNumber: string;
     queuedAt: string;
     production: string;
@@ -27,6 +32,8 @@ type Ticket = {
     revision: number;
     hasIssue: boolean;
     withdrawalPending: boolean;
+    withdrawalApprovalId: string | null;
+    withdrawalItems: { item_id: number; name: string; quantity: number }[];
     baristaId: number | null;
     barista: string | null;
     runnerId: number | null;
@@ -40,6 +47,8 @@ type BoardAction =
     | 'handoff'
     | 'return-ready'
     | 'deliver'
+    | 'withdrawn'
+    | 'delivered-during-stop'
     | 'flag-issue'
     | 'move';
 type TicketForm = {
@@ -47,6 +56,8 @@ type TicketForm = {
     reason?: string;
     staff_id?: string;
     table_id?: string;
+    approval_id?: string;
+    outcome?: 'WITHDRAWN' | 'ALREADY_DELIVERED';
 };
 const props = defineProps<{
     board: 'kds' | 'delivery' | 'pos';
@@ -68,6 +79,8 @@ const actions: Record<BoardAction, string> = {
     handoff: 'Serah terima',
     'return-ready': 'Kembalikan ke Siap',
     deliver: 'Sudah diantar',
+    withdrawn: 'Item ditarik',
+    'delivered-during-stop': 'Sudah diserahkan',
     'flag-issue': 'Tandai masalah',
     move: 'Pindah meja',
 };
@@ -115,6 +128,44 @@ const waiting = computed(
 let timeHandle: number | undefined;
 let audio: AudioContext | undefined;
 let seen = new Set<string>();
+const observed = new Set<string>();
+const observation = useHttp<{ tickets: { id: string; duplicate: boolean }[] }>({
+    tickets: [],
+});
+
+async function observeRenderedTickets() {
+    if (
+        props.board !== 'kds' ||
+        document.visibilityState !== 'visible' ||
+        observation.processing
+    )
+        return;
+    await nextTick();
+    await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    const counts = new Map<string, number>();
+    for (const entry of document.querySelectorAll<HTMLElement>(
+        '[data-kds-ticket]',
+    )) {
+        const id = entry.dataset.kdsTicket;
+        if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    const tickets = [...counts]
+        .filter(([id, count]) => !observed.has(id) || count > 1)
+        .slice(0, 100)
+        .map(([id, count]) => ({ id, duplicate: count > 1 }));
+    if (!tickets.length) return;
+    observation.tickets = tickets;
+    try {
+        await observation.post(observe.url(), {
+            headers: { Accept: 'application/json' },
+            onSuccess: () => tickets.forEach(({ id }) => observed.add(id)),
+        });
+    } catch {
+        // A later refresh can report the same tickets safely.
+    }
+}
 
 function updateNetwork() {
     online.value = navigator.onLine;
@@ -127,14 +178,21 @@ onMounted(() => {
     updateNetwork();
     window.addEventListener('online', updateNetwork);
     window.addEventListener('offline', updateNetwork);
+    document.addEventListener('visibilitychange', observeRenderedTickets);
     seen = new Set(waiting.value);
+    void observeRenderedTickets();
 });
 onUnmounted(() => {
     window.clearInterval(timeHandle);
     window.removeEventListener('online', updateNetwork);
     window.removeEventListener('offline', updateNetwork);
+    document.removeEventListener('visibilitychange', observeRenderedTickets);
     void audio?.close();
 });
+watch(
+    () => props.tickets,
+    () => void observeRenderedTickets(),
+);
 
 async function toggleAudio() {
     if (audioEnabled.value) {
@@ -189,6 +247,8 @@ function open(ticket: Ticket, action: BoardAction, item?: Item) {
 
 async function execute(ticket: Ticket, action: BoardAction, item?: Item) {
     alert.value = '';
+    const resolvesWithdrawal =
+        action === 'withdrawn' || action === 'delivered-during-stop';
     let url: string;
     if (action === 'move') {
         url = move.url(ticket.id);
@@ -196,6 +256,8 @@ async function execute(ticket: Ticket, action: BoardAction, item?: Item) {
         url = flagIssue.url({ ticket: ticket.id, ticketItem: item.id });
     } else if (props.board === 'kds') {
         url = kitchenAction.url({ ticket: ticket.id, action });
+    } else if (resolvesWithdrawal) {
+        url = resolveWithdrawal.url(ticket.id);
     } else {
         url = deliveryAction.url({ ticket: ticket.id, action });
     }
@@ -203,6 +265,14 @@ async function execute(ticket: Ticket, action: BoardAction, item?: Item) {
     form.reason = reason.value.trim() || undefined;
     form.staff_id = replacementNeeded.value ? destination.value : undefined;
     form.table_id = action === 'move' ? destination.value : undefined;
+    form.approval_id = resolvesWithdrawal
+        ? (ticket.withdrawalApprovalId ?? undefined)
+        : undefined;
+    form.outcome = resolvesWithdrawal
+        ? action === 'withdrawn'
+            ? 'WITHDRAWN'
+            : 'ALREADY_DELIVERED'
+        : undefined;
 
     try {
         await form.post(url, {
@@ -307,6 +377,9 @@ function confirm() {
                     <article
                         v-for="ticket in grouped(panel.state)"
                         :key="ticket.id"
+                        :data-kds-ticket="
+                            board === 'kds' ? ticket.id : undefined
+                        "
                         class="m1-card grid gap-3"
                     >
                         <div>
@@ -343,9 +416,23 @@ function confirm() {
                                 v-if="ticket.withdrawalPending"
                                 class="font-medium text-red-800"
                             >
-                                Menunggu hasil penarikan
+                                Hentikan penyerahan. Menunggu hasil penarikan.
                             </p>
+                            <ul v-if="ticket.withdrawalPending" class="text-sm">
+                                <li
+                                    v-for="item in ticket.withdrawalItems"
+                                    :key="item.item_id"
+                                >
+                                    {{ item.quantity }} × {{ item.name }}
+                                </li>
+                            </ul>
                         </div>
+                        <p
+                            v-if="ticket.type === 'REMAKE'"
+                            class="text-sm font-medium"
+                        >
+                            Racik ulang
+                        </p>
                         <ul class="grid gap-2">
                             <li
                                 v-for="item in ticket.items"
@@ -396,6 +483,44 @@ function confirm() {
                                 </button>
                             </li>
                         </ul>
+                        <div
+                            v-if="
+                                board === 'delivery' &&
+                                ticket.withdrawalPending &&
+                                ticket.runnerId === actorId
+                            "
+                            class="flex flex-wrap gap-2"
+                        >
+                            <button
+                                type="button"
+                                class="m1-primary"
+                                :disabled="!online || form.processing"
+                                @click="open(ticket, 'withdrawn')"
+                            >
+                                Item ditarik
+                            </button>
+                            <button
+                                type="button"
+                                class="m1-neutral"
+                                :disabled="!online || form.processing"
+                                @click="open(ticket, 'delivered-during-stop')"
+                            >
+                                Sudah diserahkan
+                            </button>
+                        </div>
+                        <button
+                            v-if="
+                                board === 'delivery' &&
+                                ticket.withdrawalPending &&
+                                manager
+                            "
+                            type="button"
+                            class="m1-neutral w-fit"
+                            :disabled="!online || form.processing"
+                            @click="open(ticket, 'takeover')"
+                        >
+                            Alihkan pengantar
+                        </button>
                         <fieldset
                             :disabled="
                                 !online ||

@@ -101,6 +101,8 @@ flowchart LR
 - **Tasks:** `TASK-029`, `TASK-030`, `TASK-031`, `TASK-032`, `TASK-033` (`P0`); `TASK-035`, `TASK-036` (`P1`) *(7 tasks)*.
 - **Dependencies:** `M3`, `M4` selesai.
 - **Expected Result:** Kasir dan Manajer menangani seluruh pengecualian operasional di kedai tanpa intervensi database manual, laporan shift dapat ditelusuri ke transaksi sumber (`R-035`), dan metrik SLA pilot terekam otomatis.
+- **Bukti slice pertama:** Bagian tagihan Bayar Belakangan belum lunas dari TASK-030 mencakup pembatalan penuh dan sebagian, persetujuan manajer, penahanan pembayaran selama penarikan, serta hasil penarikan atau penyerahan yang dikonfirmasi pengantar aktif.
+- **Bukti M5 lokal:** Pembatalan pesanan lunas dan refund terintegrasi lewat TASK-031. Laporan shift menelusuri transaksi sumber, dan metrik KDS memakai pengamatan browser. QRIS di M5 menggunakan simulator Laravel. Verifikasi shift aktual, pengukuran perangkat outlet, dan BL-034 masih terbuka. [Bukti M5](mvp-backlog.md#bukti-regresi-m5)
 - **Testing Strategy:**
   - Feature tests PostgreSQL mencakup `BLG-06`, pembatalan sebelum vs sesudah `DELIVERED` (`AC-057`), refund tunai lintas shift (`AC-059`), race pelunasan vs *write-off* (`AC-014`), `REMAKE` sebagian item & idempotensi approval (`AC-067`), serta keakuratan agregasi laporan & metrik (`AC-046`).
 - **Definition of Done:**

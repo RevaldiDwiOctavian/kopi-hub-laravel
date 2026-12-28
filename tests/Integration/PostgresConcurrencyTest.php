@@ -2,14 +2,20 @@
 
 use App\Domains\Catalog\Category;
 use App\Domains\Catalog\Product;
+use App\Domains\Identity\ApprovalRequest;
 use App\Domains\Kitchen\QueuePrimaryTicket;
 use App\Domains\Kitchen\TicketWorkflow;
+use App\Domains\Ordering\CancelOrder;
 use App\Domains\Ordering\GuestSession;
+use App\Domains\Ordering\Order;
+use App\Domains\Ordering\OrderExceptions;
 use App\Domains\Ordering\OrderRecovery;
 use App\Domains\Ordering\OutletPaymentDeadlines;
 use App\Domains\Payment\PosPayments;
 use App\Domains\Payment\QrisSimulation;
 use App\Domains\Payment\ReconcileSimulatedQris;
+use App\Domains\Payment\Refund;
+use App\Domains\Payment\RefundWorkflow;
 use App\Domains\Shift\DrawerOperations;
 use App\Models\User;
 use App\Support\BusinessConflict;
@@ -19,6 +25,188 @@ use Illuminate\Support\Str;
 use Tests\CreatesPilotOrders;
 
 uses(CreatesPilotOrders::class);
+
+it('serializes loss approval and collection on the same postpaid order', function (bool $lossFirst) {
+    ['order' => $order, 'outlet' => $outlet, 'cashier' => $cashier] = $this->createPilotOrder();
+    $order->update(['payment_flow' => 'PAY_LATER_POSTPAID', 'payment_expires_at' => null]);
+    app(QueuePrimaryTicket::class)->queue($order)->update(['delivery_status' => 'DELIVERED', 'production_status' => 'READY', 'delivered_at' => now()]);
+    $manager = User::factory()->staff($outlet, 'MANAGER')->create();
+    $approval = ApprovalRequest::query()->create([
+        'outlet_id' => $outlet->id, 'order_id' => $order->id, 'requested_by' => $cashier->id,
+        'request_type' => 'BAD_DEBT_WRITE_OFF', 'reason' => 'Pelanggan pergi', 'payload' => [],
+    ]);
+    $exceptions = app(OrderExceptions::class);
+    $payments = app(PosPayments::class);
+    $loss = fn () => DB::transaction(fn () => $exceptions->writeOff(
+        Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail(), $approval, $manager,
+    ));
+    $collect = fn () => $payments->start($outlet, $order, $cashier, 'terminal', 'collect', 'EDC_DEBIT', null);
+    $original = DB::getDefaultConnection();
+    $first = DB::connection();
+    config(['database.connections.contender' => $first->getConfig()]);
+    $second = DB::connection('contender');
+    $second->statement("SET lock_timeout TO '250ms'");
+
+    try {
+        $first->beginTransaction();
+        ($lossFirst ? $loss : $collect)();
+        DB::setDefaultConnection('contender');
+        $contender = $lossFirst ? $collect : $loss;
+        expect($contender)->toThrow(QueryException::class, '55P03');
+        $first->commit();
+        expect($contender)->toThrow(BusinessConflict::class);
+        expect($second->table('bad_debt_write_offs')->count())->toBe($lossFirst ? 1 : 0);
+        expect($second->table('payments')->count())->toBe($lossFirst ? 0 : 1);
+    } finally {
+        DB::setDefaultConnection($original);
+        if ($first->transactionLevel() > 0) {
+            $first->rollBack();
+        }
+        DB::purge('contender');
+    }
+})->with([true, false]);
+
+it('serializes refund quota reservations on competing PostgreSQL connections', function () {
+    ['order' => $order, 'outlet' => $outlet, 'cashier' => $cashier] = $this->createPilotOrder();
+    $manager = User::factory()->staff($outlet, 'MANAGER')->create();
+    $payment = $order->payments()->create([
+        'outlet_id' => $outlet->id, 'method' => 'EDC_DEBIT', 'status' => 'CONFIRMED', 'amount_due' => 100000,
+        'verified_received_amount' => 100000, 'initiated_at' => now(), 'confirmed_at' => now(),
+    ]);
+    $approvals = collect([70000, 50000])->map(fn (int $amount) => ApprovalRequest::query()->create([
+        'outlet_id' => $outlet->id, 'order_id' => $order->id, 'requested_by' => $cashier->id,
+        'request_type' => 'REFUND', 'reason' => 'Verifikasi kuota', 'payload' => ['payment_id' => $payment->id, 'amount' => $amount],
+    ]));
+    $workflow = app(RefundWorkflow::class);
+    $reserve = fn (ApprovalRequest $approval) => DB::transaction(fn () => $workflow->reserveRequested(
+        Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail(), $approval, $manager,
+    ));
+    $original = DB::getDefaultConnection();
+    $first = DB::connection();
+    config(['database.connections.contender' => $first->getConfig()]);
+    $second = DB::connection('contender');
+    $second->statement("SET lock_timeout TO '250ms'");
+
+    try {
+        $first->beginTransaction();
+        $reserve($approvals[0]);
+        DB::setDefaultConnection('contender');
+        expect(fn () => $reserve($approvals[1]))->toThrow(QueryException::class, '55P03');
+        $first->commit();
+        expect(fn () => $reserve($approvals[1]))->toThrow(BusinessConflict::class);
+        expect((int) $second->table('refunds')->where('payment_id', $payment->id)->sum('amount'))->toBe(70000);
+    } finally {
+        DB::setDefaultConnection($original);
+        if ($first->transactionLevel() > 0) {
+            $first->rollBack();
+        }
+        DB::purge('contender');
+    }
+});
+
+it('serializes actual refund start against drawer closure', function (bool $refundFirst) {
+    ['order' => $order, 'outlet' => $outlet, 'cashier' => $cashier] = $this->createPilotOrder();
+    $manager = User::factory()->staff($outlet, 'MANAGER')->create();
+    $drawers = app(DrawerOperations::class);
+    $workflow = app(RefundWorkflow::class);
+    $shift = $drawers->open($outlet, $cashier, 'MAIN', 50000);
+    $payment = $order->payments()->create([
+        'outlet_id' => $outlet->id, 'cash_shift_id' => $shift->id, 'method' => 'CASH', 'status' => 'CONFIRMED',
+        'amount_due' => 10000, 'verified_received_amount' => 10000, 'initiated_at' => now(), 'confirmed_at' => now(),
+    ]);
+    $approval = ApprovalRequest::query()->create([
+        'outlet_id' => $outlet->id, 'order_id' => $order->id, 'requested_by' => $cashier->id,
+        'request_type' => 'REFUND', 'reason' => 'Race laci aktual', 'payload' => ['payment_id' => $payment->id, 'amount' => 10000],
+    ]);
+    $refund = DB::transaction(fn () => $workflow->reserveRequested(
+        Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail(), $approval, $manager,
+    ));
+    $start = fn () => $workflow->start($outlet, $refund, $cashier, 'test-terminal', 'action', $shift->public_id);
+    $close = fn () => $drawers->close($outlet, $cashier, $shift->public_id, 60000, null);
+    $original = DB::getDefaultConnection();
+    $first = DB::connection();
+    config(['database.connections.contender' => $first->getConfig()]);
+    $second = DB::connection('contender');
+    $second->statement("SET lock_timeout TO '250ms'");
+
+    try {
+        $first->beginTransaction();
+        ($refundFirst ? $start : $close)();
+        DB::setDefaultConnection('contender');
+        $contender = $refundFirst ? $close : $start;
+        expect($contender)->toThrow(QueryException::class, '55P03');
+        $first->commit();
+        expect($contender)->toThrow(BusinessConflict::class);
+        expect(Refund::query()->whereKey($refund->id)->value('status'))
+            ->toBe($refundFirst ? 'DISBURSEMENT_IN_PROGRESS' : 'APPROVED_PENDING_DISBURSEMENT');
+    } finally {
+        DB::setDefaultConnection($original);
+        if ($first->transactionLevel() > 0) {
+            $first->rollBack();
+        }
+        DB::purge('contender');
+    }
+})->with([true, false]);
+
+it('serializes competing delivery and postpaid cancellation under the order lock', function (bool $withdrawalFirst) {
+    ['order' => $order, 'outlet' => $outlet, 'cashier' => $cashier] = $this->createPilotOrder();
+    $order->update(['payment_flow' => 'PAY_LATER_POSTPAID', 'payment_expires_at' => null]);
+    $order->refresh();
+    $category = Category::query()->create(['outlet_id' => $outlet->id, 'name' => 'Kopi']);
+    $product = Product::query()->create(['outlet_id' => $outlet->id, 'category_id' => $category->id, 'name' => 'Latte', 'base_price' => 35000]);
+    $order->items()->create([
+        'product_id' => $product->id, 'product_name_snapshot' => 'Latte', 'quantity' => 1,
+        'unit_base_price' => 35000, 'modifiers_total_per_unit' => 0, 'line_total' => 35000, 'modifiers_snapshot' => [],
+    ]);
+    $runner = User::factory()->staff($outlet)->create(['can_deliver' => true]);
+    $manager = User::factory()->staff($outlet, 'MANAGER')->create();
+    $ticket = app(QueuePrimaryTicket::class)->queue($order);
+    $ticket->update(['production_status' => 'READY', 'delivery_status' => 'DELIVERING', 'assigned_runner_id' => $runner->id]);
+    $cancellations = app(CancelOrder::class);
+    $workflow = app(TicketWorkflow::class);
+    $approval = ApprovalRequest::query()->create([
+        'outlet_id' => $outlet->id, 'order_id' => $order->id, 'requested_by' => $cashier->id,
+        'request_type' => 'CANCELLATION', 'reason' => 'Pembatalan', 'payload' => $cancellations->request($order, 'FULL', []),
+    ]);
+    $approve = fn () => DB::transaction(function () use ($order, $approval, $manager, $cancellations): void {
+        $locked = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+        $cancellations->approve($locked, $approval, $manager);
+        $approval->update(['status' => 'APPROVED', 'decided_by' => $manager->id, 'decided_at' => now()]);
+    });
+    if ($withdrawalFirst) {
+        $approve();
+    }
+
+    $original = DB::getDefaultConnection();
+    $first = DB::connection();
+    config(['database.connections.contender' => $first->getConfig()]);
+    $second = DB::connection('contender');
+    $second->statement("SET lock_timeout TO '250ms'");
+    $deliver = fn () => $workflow->delivery($ticket, $runner, 'deliver', ['revision' => $withdrawalFirst ? 2 : 1]);
+
+    try {
+        $first->beginTransaction();
+        if ($withdrawalFirst) {
+            $cancellations->confirm($ticket, $runner, $approval->public_id, 2, true, 'Item ditarik');
+        } else {
+            $deliver();
+        }
+        DB::setDefaultConnection('contender');
+        $contender = $withdrawalFirst ? $deliver : $approve;
+        expect($contender)->toThrow(QueryException::class, '55P03');
+        $first->commit();
+        expect($contender)->toThrow(BusinessConflict::class);
+        expect($second->table('production_tickets')->where('id', $ticket->id)->value('delivery_status'))
+            ->toBe($withdrawalFirst ? 'CANCELLED' : 'DELIVERED');
+        expect($second->table('orders')->where('id', $order->id)->value('grand_total'))->toBe($withdrawalFirst ? 0 : 35000);
+    } finally {
+        DB::setDefaultConnection($original);
+        if ($first->transactionLevel() > 0) {
+            $first->rollBack();
+        }
+        DB::purge('contender');
+    }
+})->with([true, false]);
 
 it('serializes simultaneous simulated QRIS requests onto one attempt', function () {
     ['order' => $order] = $this->createPilotOrder();

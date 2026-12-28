@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /**
  * @property CarbonImmutable $opened_at
  * @property CarbonImmutable|null $closed_at
+ * @property array<string, mixed>|null $handover_snapshot
  */
 class CashDrawerShift extends Model
 {

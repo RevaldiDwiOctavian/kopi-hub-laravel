@@ -113,7 +113,7 @@ class TicketWorkflow
                 && $order->getAttribute('payment_status') === 'PAID') {
                 $order->update(['order_status' => 'COMPLETED', 'closed_at' => now()]);
             }
-        });
+        }, allowPendingWithdrawal: $action === 'takeover');
     }
 
     public function move(ProductionTicket $ticket, User $actor, int $revision, string $destination, string $reason): void
@@ -133,15 +133,15 @@ class TicketWorkflow
     }
 
     /** @param Closure(ProductionTicket, Order): void $action */
-    private function mutate(ProductionTicket $ticket, User $actor, int $revision, Closure $action): void
+    private function mutate(ProductionTicket $ticket, User $actor, int $revision, Closure $action, bool $allowPendingWithdrawal = false): void
     {
         abort_unless($ticket->getAttribute('outlet_id') === $actor->outlet_id, 404);
 
-        DB::transaction(function () use ($ticket, $revision, $action): void {
+        DB::transaction(function () use ($ticket, $revision, $action, $allowPendingWithdrawal): void {
             $order = Order::query()->whereKey($ticket->getAttribute('order_id'))->lockForUpdate()->firstOrFail();
             $locked = ProductionTicket::query()->whereKey($ticket->getKey())->lockForUpdate()->firstOrFail();
             $this->require($locked->getAttribute('revision') === $revision, 'TICKET_CHANGED', 'Tiket sudah berubah. Muat ulang layar.');
-            $this->require($locked->getAttribute('pending_cancellation_approval_id') === null,
+            $this->require($allowPendingWithdrawal || $locked->getAttribute('pending_cancellation_approval_id') === null,
                 'TICKET_WITHDRAWAL_PENDING', 'Tiket sedang menunggu hasil penarikan.');
             $this->require($order->getAttribute('order_status') === 'OPEN'
                 || ($locked->getAttribute('ticket_type') === 'REMAKE' && $order->getAttribute('order_status') === 'COMPLETED'),

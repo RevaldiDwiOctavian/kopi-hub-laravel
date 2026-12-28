@@ -10,7 +10,7 @@ class ReorderRequest extends GuestCheckoutRequest
         return [
             ...parent::rules(),
             'payment_flow' => ['prohibited'],
-            'quote_token' => [$this->routeIs('guest.orders.reorder', 'pos.orders.reorder') ? 'required' : 'prohibited', 'string', 'max:4096'],
+            'quote_token' => [$this->routeIs('guest.orders.reorder', 'pos.orders.reorder', 'pos.orders.replacement') ? 'required' : 'prohibited', 'string', 'max:4096'],
         ];
     }
 }

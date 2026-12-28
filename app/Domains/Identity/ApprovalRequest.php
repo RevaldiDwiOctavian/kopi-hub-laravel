@@ -7,6 +7,7 @@ use App\Support\HasPublicId;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/** @property array<string, mixed> $payload */
 class ApprovalRequest extends Model
 {
     use HasPublicId;

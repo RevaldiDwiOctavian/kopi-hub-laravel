@@ -3,12 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Domains\Catalog\GuestMenu;
+use App\Domains\Identity\ApprovalRequest;
+use App\Domains\Kitchen\ProductionTicket;
 use App\Domains\Ordering\Order;
 use App\Domains\Ordering\OrderItem;
 use App\Domains\Ordering\OrderRecovery;
 use App\Domains\Ordering\PosCheckout;
 use App\Domains\Outlet\Outlet;
 use App\Domains\Payment\PosPayments;
+use App\Domains\Payment\Refund;
 use App\Domains\Shift\CashDrawerShift;
 use App\Domains\Shift\CashMovement;
 use App\Domains\Shift\DrawerOperations;
@@ -38,6 +41,14 @@ class PosController extends Controller
         $selected = isset($filters['order']) ? $this->orders($outlet)->withExists('receipt')
             ->where('public_id', $filters['order'])->firstOrFail() : null;
         $replacement = $selected === null ? null : $recovery->replacement($selected, guest: false);
+        $ticket = $selected !== null ? ProductionTicket::query()
+            ->where('order_id', $selected->id)->where('ticket_type', 'PRIMARY')->first() : null;
+        $withdrawalPending = $ticket?->pending_cancellation_approval_id !== null;
+        $canCancel = $ticket !== null && ! $withdrawalPending && ! in_array($ticket->delivery_status, ['DELIVERED', 'CANCELLED'], true)
+            && $selected->order_status === 'OPEN'
+            && ($selected->payment_status === 'PAID' || ($selected->payment_status === 'UNPAID' && $selected->payment_flow === 'PAY_LATER_POSTPAID'));
+        $cancellationRequested = $canCancel && ApprovalRequest::query()->where('order_id', $selected->id)
+            ->where('request_type', 'CANCELLATION')->where('status', 'PENDING')->exists();
 
         return Inertia::render('CashierPos', [
             'outletId' => $outlet->id,
@@ -57,6 +68,15 @@ class PosController extends Controller
             'selected' => $selected === null ? null : [
                 ...$this->orderCard($selected),
                 'hasReceipt' => (bool) $selected->getAttribute('receipt_exists'),
+                'withdrawalPending' => $withdrawalPending,
+                'canCancel' => $canCancel,
+                'cancellationRequested' => $cancellationRequested,
+                'canRemake' => $ticket?->delivery_status === 'DELIVERED' && in_array($selected->order_status, ['OPEN', 'COMPLETED'], true)
+                    && ! in_array($selected->payment_status, ['REFUNDED', 'REFUND_PENDING'], true),
+                'canWriteOff' => $ticket?->delivery_status === 'DELIVERED' && $selected->payment_flow === 'PAY_LATER_POSTPAID'
+                    && $selected->order_status === 'OPEN' && $selected->payment_status === 'UNPAID',
+                'canCorrect' => $ticket !== null && ! $withdrawalPending && ! in_array($ticket->delivery_status, ['DELIVERED', 'CANCELLED'], true)
+                    && $selected->order_status === 'OPEN' && in_array($selected->payment_status, ['UNPAID', 'PAID'], true),
             ],
             'recovery' => $selected !== null && ($replacement !== null || $recovery->canRecover($selected, guest: false)) ? [
                 'id' => $selected->public_id,
@@ -66,6 +86,16 @@ class PosController extends Controller
                 'replacementId' => $replacement?->public_id,
             ] : null,
             'paymentAttempt' => fn () => $selected === null ? null : $payments->current($selected, $actor, $request->session()->getId()),
+            'refunds' => fn () => $selected === null ? [] : Refund::query()->where('order_id', $selected->id)->with('payment')
+                ->orderByDesc('id')->get()->map(fn (Refund $refund) => [
+                    ...$refund->only(['public_id', 'amount', 'status', 'refund_method', 'proof_reference', 'disbursement_reference', 'disbursed_by_user_id']),
+                    'simulated' => $refund->payment->gateway_provider === 'SIMULATOR',
+                ]),
+            'refundSources' => fn () => $selected === null ? [] : $selected->payments()->where(function (Builder $query): void {
+                $query->where('status', 'CONFIRMED')->orWhere(fn (Builder $query) => $query->where('receipt_disposition', 'RECONCILIATION_ONLY')
+                    ->where('verified_received_amount', '>', 0));
+            })->get(['public_id', 'method', 'verified_received_amount', 'amount_due', 'gateway_provider']),
+            'actorId' => $actor->id,
             'drawers' => fn () => $this->shiftPanel($outlet, $drawers, $filters['shift'] ?? null),
         ]);
     }
@@ -91,7 +121,7 @@ class PosController extends Controller
     /** @return Builder<Order> */
     private function orders(Outlet $outlet): Builder
     {
-        return Order::query()->where('outlet_id', $outlet->id)->with(['table', 'items', 'latestPayment']);
+        return Order::query()->where('outlet_id', $outlet->id)->with(['table', 'items.product', 'latestPayment']);
     }
 
     /** @return array<string, mixed> */
@@ -101,7 +131,8 @@ class PosController extends Controller
             ->when($code !== null, fn (Builder $orders) => $orders->where('short_code', 'like', $code.'%'))
             ->when($table !== null, fn (Builder $orders) => $orders->whereHas('table', fn ($tables) => $tables->where('public_id', $table)));
         $review = fn (Builder $orders) => $orders->where('payment_status', 'NEEDS_REVIEW')
-            ->orWhereHas('payments', fn ($payments) => $payments->where('status', 'NEEDS_REVIEW'));
+            ->orWhereHas('payments', fn ($payments) => $payments->where('status', 'NEEDS_REVIEW')
+                ->whereRaw("review_resolution IS DISTINCT FROM 'REFUNDED'"));
         $collectible = fn (Builder $orders) => $orders->where('order_status', 'OPEN')
             ->whereIn('payment_status', ['UNPAID', 'IN_PROGRESS']);
 
@@ -146,6 +177,9 @@ class PosController extends Controller
             'walk_in' => $order->created_by_user_id !== null && $order->guest_session_id === null,
             'total' => $order->grand_total,
             'items' => $order->items->map(fn (OrderItem $item) => [
+                'id' => $item->id,
+                'product_id' => $item->product->public_id,
+                'modifier_ids' => array_column($item->modifiers_snapshot, 'id'),
                 'name' => $item->product_name_snapshot, 'quantity' => $item->quantity,
                 'notes' => $item->notes, 'options' => array_column($item->modifiers_snapshot ?? [], 'name'),
                 'status' => $item->item_status, 'total' => $item->line_total,

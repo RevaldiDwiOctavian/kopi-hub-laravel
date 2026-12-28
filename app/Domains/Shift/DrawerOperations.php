@@ -57,7 +57,7 @@ class DrawerOperations
                 throw new BusinessConflict('DRAWER_STATUS_CHANGED', 'Status shift tidak sesuai dengan jenis mutasi.');
             }
 
-            if ($kind === 'CASH_OUT' && $amount > $this->balance($shift)['expected']) {
+            if ($kind === 'CASH_OUT' && $amount > $this->availableCash($shift)) {
                 throw new BusinessConflict('DRAWER_INSUFFICIENT_CASH', 'Kas keluar melebihi saldo laci yang tercatat.');
             }
 
@@ -150,6 +150,14 @@ class DrawerOperations
                 ->whereIn('status', ['DISBURSEMENT_IN_PROGRESS', 'DISBURSEMENT_NEEDS_REVIEW'])->exists();
     }
 
+    public function availableCash(CashDrawerShift $shift): int
+    {
+        $held = (int) Refund::query()->where('cash_shift_id', $shift->id)
+            ->whereIn('status', ['DISBURSEMENT_IN_PROGRESS', 'DISBURSEMENT_NEEDS_REVIEW'])->sum('amount');
+
+        return $this->balance($shift)['expected'] - $held;
+    }
+
     private function ensureNoUncertainCash(CashDrawerShift $shift): void
     {
         if ($this->hasUncertainCash($shift)) {
@@ -164,7 +172,8 @@ class DrawerOperations
             ->where('payment_flow', 'PAY_LATER_POSTPAID')->whereIn('payment_status', ['UNPAID', 'IN_PROGRESS', 'NEEDS_REVIEW']);
         $review = Order::query()->where('outlet_id', $outlet->id)->where(function ($query): void {
             $query->where('payment_status', 'NEEDS_REVIEW')
-                ->orWhereHas('payments', fn ($payments) => $payments->where('status', 'NEEDS_REVIEW'));
+                ->orWhereHas('payments', fn ($payments) => $payments->where('status', 'NEEDS_REVIEW')
+                    ->whereRaw("review_resolution IS DISTINCT FROM 'REFUNDED'"));
         });
         $fields = ['public_id', 'short_code', 'grand_total', 'payment_status'];
 

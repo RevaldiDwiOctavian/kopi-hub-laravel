@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 /**
  * @property CarbonImmutable $placed_at
  * @property CarbonImmutable|null $payment_expires_at
+ * @property array<string, mixed> $pricing_snapshot
  */
 class Order extends Model
 {

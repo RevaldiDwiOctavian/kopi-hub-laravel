@@ -6,6 +6,9 @@ import LiveConnectionStatus from '@/components/LiveConnectionStatus.vue';
 import OutletDeadlinePanel from '@/components/OutletDeadlinePanel.vue';
 import PosPaymentPanel from '@/components/PosPaymentPanel.vue';
 import PosPaymentReviewPanel from '@/components/PosPaymentReviewPanel.vue';
+import OrderApprovalForm from '@/components/OrderApprovalForm.vue';
+import OrderCorrectionForm from '@/components/OrderCorrectionForm.vue';
+import RefundPanel from '@/components/RefundPanel.vue';
 import PosWalkIn from '@/components/PosWalkIn.vue';
 import { useLiveScreen } from '@/lib/useLiveScreen';
 import { index, production } from '@/routes/pos';
@@ -26,6 +29,9 @@ type Order = {
     walk_in: boolean;
     total: number;
     items: {
+        id: number;
+        product_id: string;
+        modifier_ids: string[];
         name: string;
         quantity: number;
         notes: string | null;
@@ -37,6 +43,7 @@ type Order = {
 type Page = { orders: Order[]; next: string | null; previous: string | null };
 const props = defineProps<{
     outletId: number;
+    actorId: number;
     outletName: string;
     storageScope: string;
     serviceOpen: boolean;
@@ -54,9 +61,21 @@ const props = defineProps<{
     categories: InstanceType<typeof PosWalkIn>['$props']['categories'];
     recovery: InstanceType<typeof PosWalkIn>['$props']['recovery'];
     groups: Record<'waiting' | 'tabs' | 'review' | 'history', Page>;
-    selected: (Order & { hasReceipt: boolean }) | null;
+    selected:
+        | (Order & {
+              hasReceipt: boolean;
+              canCancel: boolean;
+              cancellationRequested: boolean;
+              withdrawalPending: boolean;
+              canRemake: boolean;
+              canWriteOff: boolean;
+              canCorrect: boolean;
+          })
+        | null;
     paymentAttempt: InstanceType<typeof PosPaymentPanel>['$props']['attempt'];
     drawers: InstanceType<typeof CashDrawerPanel>['$props']['drawers'];
+    refunds: InstanceType<typeof RefundPanel>['$props']['refunds'];
+    refundSources: InstanceType<typeof RefundPanel>['$props']['sources'];
 }>();
 const code = ref(props.filters.code ?? '');
 const table = ref(props.filters.table ?? '');
@@ -82,6 +101,8 @@ const { mode, lastSync } = useLiveScreen(
         'tables',
         'categories',
         'deadlineWindow',
+        'refunds',
+        'refundSources',
     ],
 );
 const titles = {
@@ -151,6 +172,8 @@ function updatePayment() {
             'paymentAttempt',
             'drawers',
             'deadlineWindow',
+            'refunds',
+            'refundSources',
         ],
     });
 }
@@ -286,6 +309,74 @@ function updatePayment() {
                             class="m1-neutral w-fit"
                             >Buka struk</Link
                         >
+                        <p
+                            v-if="selected.withdrawalPending"
+                            role="status"
+                            class="text-sm text-red-800"
+                        >
+                            Penagihan ditahan sampai pengantar mengonfirmasi
+                            hasil penarikan.
+                        </p>
+                        <p
+                            v-else-if="selected.cancellationRequested"
+                            role="status"
+                            class="text-sm"
+                        >
+                            Pengajuan pembatalan menunggu manajer.
+                        </p>
+                        <OrderApprovalForm
+                            v-else-if="selected.canCancel"
+                            :key="selected.id"
+                            :order-id="selected.id"
+                            kind="CANCELLATION"
+                            :items="
+                                selected.items.filter(
+                                    (item) => item.status === 'ACTIVE',
+                                )
+                            "
+                            @submitted="updatePayment"
+                        />
+                        <OrderApprovalForm
+                            v-if="selected.canRemake"
+                            :key="'remake-' + selected.id"
+                            :order-id="selected.id"
+                            kind="REMAKE"
+                            :items="
+                                selected.items.filter(
+                                    (item) => item.status === 'ACTIVE',
+                                )
+                            "
+                            @submitted="updatePayment"
+                        />
+                        <OrderApprovalForm
+                            v-if="selected.canWriteOff"
+                            :key="'loss-' + selected.id"
+                            :order-id="selected.id"
+                            kind="BAD_DEBT_WRITE_OFF"
+                            :items="[]"
+                            @submitted="updatePayment"
+                        />
+                        <RefundPanel
+                            :key="'refund-' + selected.id"
+                            :order-id="selected.id"
+                            :actor-id="actorId"
+                            :refunds="refunds"
+                            :sources="refundSources"
+                            :shifts="drawers.active"
+                            @changed="updatePayment"
+                        />
+                        <OrderCorrectionForm
+                            v-if="selected.canCorrect"
+                            :key="'correction-' + selected.id"
+                            :order-id="selected.id"
+                            :items="
+                                selected.items.filter(
+                                    (item) => item.status === 'ACTIVE',
+                                )
+                            "
+                            :categories="categories"
+                            @changed="updatePayment"
+                        />
                         <PosPaymentPanel
                             :key="selected.id"
                             :order-id="selected.id"
@@ -294,6 +385,7 @@ function updatePayment() {
                             :deadline="selected.deadline"
                             :eligible="
                                 selected.flow !== 'QRIS_PREPAID' &&
+                                !selected.withdrawalPending &&
                                 selected.status === 'OPEN' &&
                                 selected.payment === 'UNPAID'
                             "

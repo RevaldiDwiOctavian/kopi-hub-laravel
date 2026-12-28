@@ -2,6 +2,7 @@
 
 namespace App\Domains\Ordering;
 
+use App\Domains\Identity\ApprovalRequest;
 use App\Domains\Identity\AuditLog;
 use App\Domains\Identity\AuditWriter;
 use App\Domains\Kitchen\ProductionTicket;
@@ -21,6 +22,8 @@ class OrderRecovery
     private const REORDER = 'EXPIRED_REORDER';
 
     private const CORRECTION = 'CANCELLED_CORRECTION';
+
+    private const PAID_CORRECTION = 'PAID_PRICE_INCREASE';
 
     public function __construct(
         private readonly CheckoutPricing $pricing,
@@ -59,7 +62,10 @@ class OrderRecovery
 
     public function canRecover(Order $order, bool $guest): bool
     {
-        return $this->reason($order, $guest) !== null && $order->payment_status === 'UNPAID' && ! $this->blocksRecovery($order);
+        $reason = $this->reason($order, $guest);
+
+        return $reason === self::PAID_CORRECTION ? $order->payment_status === 'REFUNDED'
+            : $reason !== null && $order->payment_status === 'UNPAID' && ! $this->blocksRecovery($order);
     }
 
     public function replacement(Order $order, bool $guest): ?Order
@@ -73,16 +79,21 @@ class OrderRecovery
     /** @return list<array<string, mixed>> */
     public function draft(Order $order): array
     {
-        return array_values($order->items()->with('product')->where('item_status', 'ACTIVE')->orderBy('id')->get()
+        $approval = $this->paidCorrection($order);
+        $patch = $approval?->payload['correction'] ?? [];
+
+        return array_values($order->items()->with('product')
+            ->when($approval !== null, fn ($items) => $items->whereIn('id', array_column($approval->payload['cancellation_items'], 'item_id')),
+                fn ($items) => $items->where('item_status', 'ACTIVE'))->orderBy('id')->get()
             ->map(fn (OrderItem $item) => [
                 'productId' => $item->product->public_id,
                 'name' => $item->product_name_snapshot,
                 'quantity' => $item->quantity,
-                'notes' => $item->notes ?? '',
+                'notes' => ($patch['item'] ?? null) === $item->id ? ($patch['notes'] ?? '') : ($item->notes ?? ''),
                 'options' => array_map(fn (array $option) => [
                     'id' => (string) ($option['id'] ?? ''),
                     'name' => (string) ($option['name'] ?? ''),
-                ], $item->modifiers_snapshot),
+                ], ($patch['item'] ?? null) === $item->id ? $patch['line']['modifiers_snapshot'] : $item->modifiers_snapshot),
                 'unitPrice' => $item->unit_base_price + $item->modifiers_total_per_unit,
             ])->all());
     }
@@ -108,7 +119,7 @@ class OrderRecovery
                 return ['replacement_id' => (string) $existing->public_id, 'quote' => null];
             }
 
-            if ($order->payment_status !== 'UNPAID' || $this->blocksRecovery($order)) {
+            if (! $this->canRecover($order, $actor === null)) {
                 throw new BusinessConflict('ORDER_RECOVERY_PAYMENT_BLOCKED', 'Periksa pembayaran pada pesanan asal sebelum membuat pengganti.');
             }
 
@@ -163,6 +174,9 @@ class OrderRecovery
 
     private function reason(Order $order, bool $guest): ?string
     {
+        if ($this->paidCorrection($order) !== null) {
+            return self::PAID_CORRECTION;
+        }
         if ($order->payment_flow !== self::FLOW) {
             return null;
         }
@@ -172,6 +186,15 @@ class OrderRecovery
             $guest && $this->cancelledByGuest($order) => self::CORRECTION,
             default => null,
         };
+    }
+
+    private function paidCorrection(Order $order): ?ApprovalRequest
+    {
+        return $order->order_status === 'CANCELLED' && in_array($order->payment_status, ['REFUND_PENDING', 'REFUNDED'], true)
+            ? ApprovalRequest::query()->where('order_id', $order->id)->where('request_type', 'TICKET_CORRECTION')
+                ->where('status', 'APPROVED')->where('payload->replace_after_refund', true)
+                ->where('payload->cancellation_outcome', 'APPLIED')->first()
+            : null;
     }
 
     private function cancelledByGuest(Order $order): bool

@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Domains\Kitchen\ProductionTicket;
 use App\Domains\Kitchen\TicketItem;
 use App\Domains\Kitchen\TicketWorkflow;
+use App\Domains\Ordering\CancelOrder;
+use App\Domains\Ordering\OrderCorrection;
 use App\Domains\Outlet\Table;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -28,7 +30,7 @@ class ProductionBoardController extends Controller
         $staff = User::query()->where('outlet_id', $actor->outlet_id)->orderBy('name')->orderBy('id')->get()
             ->keyBy('id');
         $tickets = ProductionTicket::query()->where('outlet_id', $actor->outlet_id)
-            ->with(['order', 'table', 'items.orderItem'])
+            ->with(['order', 'table', 'items.orderItem', 'pendingCancellation'])
             ->when($board === 'kds', fn ($query) => $query->whereIn('production_status', ['QUEUED', 'BREWING', 'READY'])
                 ->whereNotIn('delivery_status', ['DELIVERED', 'CANCELLED']))
             ->when($board === 'delivery', fn ($query) => $query->whereIn('delivery_status', ['WAITING_PICKUP', 'DELIVERING']))
@@ -49,6 +51,7 @@ class ProductionBoardController extends Controller
                 return [
                     'id' => $ticket->getRouteKey(),
                     'shortCode' => $ticket->order->getAttribute('short_code'),
+                    'type' => $ticket->getAttribute('ticket_type'),
                     'tableNumber' => $ticket->table->getAttribute('table_number'),
                     'queuedAt' => $ticket->getAttribute('queued_at')->toIso8601String(),
                     'production' => $ticket->getAttribute('production_status'),
@@ -56,6 +59,8 @@ class ProductionBoardController extends Controller
                     'revision' => $ticket->getAttribute('revision'),
                     'hasIssue' => $ticket->getAttribute('has_issue'),
                     'withdrawalPending' => $ticket->getAttribute('pending_cancellation_approval_id') !== null,
+                    'withdrawalApprovalId' => $ticket->pendingCancellation?->public_id,
+                    'withdrawalItems' => $ticket->pendingCancellation?->payload['cancellation_items'] ?? [],
                     'baristaId' => $barista,
                     'barista' => $staff->get($barista)?->name,
                     'runnerId' => $runner,
@@ -103,6 +108,20 @@ class ProductionBoardController extends Controller
         $actor = $this->actor($request, $action === 'takeover' ? 'manage' : 'deliver');
         $data = $this->validateAction($request, $action);
         $workflow->delivery($ticket, $actor, $action, $data);
+
+        return response()->noContent();
+    }
+
+    public function resolveWithdrawal(Request $request, ProductionTicket $ticket, CancelOrder $cancellations, OrderCorrection $corrections): HttpResponse
+    {
+        $actor = $this->actor($request, 'deliver');
+        $data = $request->validate([
+            'approval_id' => ['required', 'ulid'],
+            'revision' => ['required', 'integer', 'min:1'],
+            'outcome' => ['required', Rule::in(['WITHDRAWN', 'ALREADY_DELIVERED'])],
+            'reason' => ['required', 'string', 'max:250'],
+        ]);
+        $cancellations->confirm($ticket, $actor, $data['approval_id'], (int) $data['revision'], $data['outcome'] === 'WITHDRAWN', $data['reason'], $corrections->applyWithdrawn(...));
 
         return response()->noContent();
     }

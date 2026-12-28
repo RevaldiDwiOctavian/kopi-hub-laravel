@@ -6,13 +6,17 @@ use App\Http\Controllers\CashDrawerController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\GuestOrderController;
 use App\Http\Controllers\GuestQrisController;
+use App\Http\Controllers\ManagerReportController;
+use App\Http\Controllers\OrderCorrectionController;
 use App\Http\Controllers\OrderRecoveryController;
 use App\Http\Controllers\OutletController;
 use App\Http\Controllers\OutletPaymentDeadlineController;
+use App\Http\Controllers\PilotMetricsController;
 use App\Http\Controllers\PosController;
 use App\Http\Controllers\PosPaymentController;
 use App\Http\Controllers\ProductionBoardController;
 use App\Http\Controllers\ReceiptController;
+use App\Http\Controllers\RefundController;
 use App\Http\Controllers\ScreenChannelController;
 use App\Http\Controllers\StaffController;
 use App\Http\Controllers\StaffSessionController;
@@ -65,6 +69,10 @@ Route::middleware(['auth', EnsureUserTokenVersionMatches::class])->group(functio
     Route::post('/pos/orders/{order:public_id}/reorder/quote', [OrderRecoveryController::class, 'pos'])->name('pos.orders.reorder-quote');
     Route::post('/pos/orders/{order:public_id}/reorder', [OrderRecoveryController::class, 'pos'])
         ->middleware('idempotent')->name('pos.orders.reorder');
+    Route::post('/pos/orders/{order:public_id}/replacement', [OrderRecoveryController::class, 'pos'])
+        ->middleware('idempotent')->name('pos.orders.replacement');
+    Route::post('/pos/orders/{order:public_id}/correct-same-price', [OrderCorrectionController::class, 'store'])
+        ->middleware('idempotent')->name('pos.orders.correct-same-price');
     Route::post('/pos/orders/{order:public_id}/start-payment', [PosPaymentController::class, 'start'])
         ->middleware('idempotent')->name('pos.orders.start-payment');
     Route::post('/pos/orders/{order:public_id}/confirm-payment', [PosPaymentController::class, 'confirm'])
@@ -76,6 +84,7 @@ Route::middleware(['auth', EnsureUserTokenVersionMatches::class])->group(functio
     Route::post('/pos/shifts/movements', [CashDrawerController::class, 'movement'])->middleware('idempotent')->name('pos.shifts.movements');
     Route::post('/pos/shifts/close', [CashDrawerController::class, 'close'])->name('pos.shifts.close');
     Route::get('/kds', [ProductionBoardController::class, 'index'])->defaults('board', 'kds')->name('kds.index');
+    Route::post('/kds/observations', [PilotMetricsController::class, 'seen'])->middleware('throttle:120,1')->name('kds.observe');
     Route::get('/delivery', [ProductionBoardController::class, 'index'])->defaults('board', 'delivery')->name('delivery.index');
     Route::get('/pos/production', [ProductionBoardController::class, 'index'])->defaults('board', 'pos')->name('pos.production');
     Route::post('/kds/tickets/{ticket:public_id}/{action}', [ProductionBoardController::class, 'kitchen'])
@@ -84,6 +93,8 @@ Route::middleware(['auth', EnsureUserTokenVersionMatches::class])->group(functio
         ->whereNumber('ticketItem')->name('kds.tickets.flag-issue');
     Route::post('/delivery/tickets/{ticket:public_id}/{action}', [ProductionBoardController::class, 'delivery'])
         ->whereIn('action', ['claim', 'handoff', 'return-ready', 'deliver', 'takeover'])->name('delivery.tickets.action');
+    Route::post('/delivery/tickets/{ticket:public_id}/resolve-withdrawal', [ProductionBoardController::class, 'resolveWithdrawal'])
+        ->name('delivery.tickets.resolve-withdrawal');
     Route::post('/pos/production/{ticket:public_id}/move', [ProductionBoardController::class, 'move'])->name('pos.production.move');
 
     Route::post('/pos/service-status', [OutletController::class, 'serviceStatus'])->name('pos.service-status');
@@ -91,6 +102,9 @@ Route::middleware(['auth', EnsureUserTokenVersionMatches::class])->group(functio
     Route::patch('/pos/catalog/availability', [AvailabilityController::class, 'update'])->name('pos.availability');
     Route::patch('/kds/catalog/availability', [AvailabilityController::class, 'update'])->name('kds.availability');
     Route::post('/pos/approvals', [ApprovalController::class, 'store'])->middleware('idempotent')->name('pos.approvals');
+    Route::post('/pos/refunds/{refund:public_id}/start-disbursement', [RefundController::class, 'start'])->middleware('idempotent')->name('pos.refunds.start');
+    Route::post('/pos/refunds/{refund:public_id}/disburse', [RefundController::class, 'disburse'])->name('pos.refunds.disburse');
+    Route::post('/pos/refunds/{refund:public_id}/resolve-disbursement', [RefundController::class, 'resolve'])->name('pos.refunds.resolve');
 
     Route::prefix('manager')->name('manager.')->group(function (): void {
         Route::get('/outlet/settings', [OutletController::class, 'workspace'])->defaults('panel', 'settings')->name('settings.index');
@@ -99,6 +113,9 @@ Route::middleware(['auth', EnsureUserTokenVersionMatches::class])->group(functio
         Route::get('/catalog', [OutletController::class, 'workspace'])->defaults('panel', 'catalog')->name('catalog.index');
         Route::get('/approvals', [OutletController::class, 'workspace'])->defaults('panel', 'approvals')->name('approvals.index');
         Route::get('/audit-logs', [OutletController::class, 'workspace'])->defaults('panel', 'audit')->name('audit.index');
+        Route::get('/reports/shifts', [ManagerReportController::class, 'shifts'])->name('reports.shifts');
+        Route::get('/reports/pilot-metrics', [PilotMetricsController::class, 'index'])->name('reports.pilot-metrics');
+        Route::post('/reports/pilot-metrics/queue', [PilotMetricsController::class, 'recordQueue'])->middleware('idempotent')->name('reports.record-queue');
 
         Route::put('/outlet/settings', [OutletController::class, 'update'])->name('settings.update');
 

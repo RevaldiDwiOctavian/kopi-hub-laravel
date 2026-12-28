@@ -2,6 +2,7 @@
 
 namespace App\Domains\Payment;
 
+use App\Domains\Shift\CashDrawerShift;
 use App\Support\HasPublicId;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -27,5 +28,11 @@ class Refund extends Model
     public function payment(): BelongsTo
     {
         return $this->belongsTo(Payment::class);
+    }
+
+    /** @return BelongsTo<CashDrawerShift, $this> */
+    public function cashShift(): BelongsTo
+    {
+        return $this->belongsTo(CashDrawerShift::class, 'cash_shift_id');
     }
 }

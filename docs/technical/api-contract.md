@@ -50,16 +50,16 @@ Akses: `auth`, peran `CASHIER` atau `MANAGER`.
 | `POST /pos/orders/{order:public_id}/confirm-payment` | Kirim `attempt_public_id`, `method`, `amount_tendered`, `external_proof_ref` bila tersedia, dan `Idempotency-Key`. Konfirmasi dari sesi asal menggunakan percobaan dan laci yang sudah terikat. Kiriman ulang dengan rincian yang sama membaca hasil asal. Pelunasan prabayar menerbitkan satu tiket. Pelunasan Bayar belakangan mempertahankan tiket yang sudah ada. |
 | `POST /pos/orders/{order:public_id}/resolve-review` | Terima `attempt_public_id`, `decision`, `evidence` dan `Idempotency-Key`. `CONFIRMED_PAID` dan `REFUND_REQUIRED` juga memerlukan `amount_received` dan `received_at` serta menerima `external_proof_ref` bila tersedia. `STILL_UNCERTAIN` menyimpan bukti dan tetap menahan penagihan. `RELEASED_UNPAID` hanya dipilih setelah dana dipastikan nihil. |
 | `POST /pos/orders/{order:public_id}/move-table` | Pindah meja tujuan antar sebelum `DELIVERED` (`R-027`); memperbarui `orders.table_id` & `production_tickets.table_id`. |
-| `POST /pos/orders/{order:public_id}/correct-same-price` | Koreksi opsi berharga sama atas persetujuan pelanggan sebelum `BREWING` dimulai (`R-017`). |
+| `POST /pos/orders/{order:public_id}/correct-same-price` | Terima `item_id`, daftar `modifier_option_ids`, catatan, alasan, `customer_confirmed` dan Idempotency-Key. Koreksi seharga sebelum `BREWING` langsung mengubah tiket. Koreksi setelah racik atau jika harga berubah mengembalikan `approval_id` untuk keputusan manajer. |
 | `POST /pos/orders/{order:public_id}/reorder/quote` | Menawarkan isi dan harga terkini untuk pesanan kedaluwarsa di outlet staf pada meja asal. |
 | `POST /pos/orders/{order:public_id}/reorder` | Terima `items`, `quote_token`, dan `Idempotency-Key`. Pesanan pengganti memakai kode dan tenggat baru. Bila kasir dan pelanggan mengonfirmasi sumber yang sama, keduanya menerima `replacement_id` yang sama. |
 | `POST /pos/tables/{table}/clear-session` | **Tombol "Kosongkan Meja" (`OQ-P1-03` Opsi 2):** Mengakhiri `guest_sessions` `ACTIVE` pada meja tersebut (`end_reason = STAFF_CLEARED_TABLE`) tanpa memutus akses lacak/lunas pesanan aktif (`R-044`). |
 | `POST /pos/service-status` | Menjeda atau melanjutkan penerimaan pesanan baru dengan alasan wajib (`R-026`, `R-046`). |
 | `POST /pos/pay-at-outlet-deadline/extend` | Terima `duration_minutes` (sejak kode diterbitkan), `period_minutes` (dari sekarang), `reason`, dan `Idempotency-Key`. Perpanjangan berlaku untuk pesanan baru dan pesanan yang masih menunggu bayar. Retry dengan kunci yang sama membaca hasil asal. Saat periode selesai, pesanan baru memakai durasi default tanpa menunggu scheduler (`D-010`, `D-011`). |
 | `POST /pos/approvals` | Mengajukan **Remote Approval** ke Manajer (`TICKET_CORRECTION`, `REFUND`, `REMAKE`, `BAD_DEBT_WRITE_OFF` per `OQ-P1-04`). |
-| `POST /pos/refunds/{refund:public_id}/start-disbursement` | Identifikasi metode dan laci OPEN aktual untuk tunai, lalu catat identitas aksi sebelum dana dipindahkan. Refund menunggu penarikan ditolak. |
-| `POST /pos/refunds/{refund:public_id}/disburse` | Catat satu hasil percobaan pencairan dengan bukti penyerahan aktual. Jika hasil belum pasti, bayar ulang ditahan hingga rekonsiliasi. |
-| `POST /pos/refunds/{refund:public_id}/resolve-disbursement` | Cocokkan identitas pencairan dan bukti untuk menyelesaikan refund atau melepaskan percobaan yang dipastikan belum memindahkan dana. |
+| `POST /pos/refunds/{refund:public_id}/start-disbursement` | Terima Idempotency-Key dan `shift_id` untuk tunai. Metode mengikuti dana sumber. Respons mengembalikan `disbursement_reference` untuk percobaan yang berwenang memindahkan dana. Refund menunggu penarikan ditolak. |
+| `POST /pos/refunds/{refund:public_id}/disburse` | Terminal asal mengirim `disbursement_reference`, `outcome` (`COMPLETED` atau `STILL_UNCERTAIN`) dan `evidence`. Retry penyelesaian dengan bukti yang sama membaca hasil asal. |
+| `POST /pos/refunds/{refund:public_id}/resolve-disbursement` | Staf POS mencatat hasil tidak pasti atau mencocokkan referensi dan bukti. `NOT_DISBURSED` membuka percobaan baru dengan kunci berbeda, dan `COMPLETED` menyelesaikan refund. |
 | `POST /pos/orders/{order:public_id}/replacement` | Buat pengganti koreksi harga setelah refund penuh selesai. Validasi persetujuan pelanggan, versi penawaran dan ketersediaan. Sertakan referensi asal dan Idempotency-Key. |
 | `POST /pos/shifts/open` | Terima `opening_balance` dan `drawer_code` opsional (default `MAIN`). Shift kedua pada laci yang sama ditolak (`R-021`, `R-030`). |
 | `POST /pos/shifts/movements` | Terima ULID `shift_id`, `type`, `amount`, `reason`, dan `Idempotency-Key`. Mutasi `CASH_IN`/`CASH_OUT` membutuhkan shift terbuka. Manajer dapat menambahkan `POST_CLOSE_ADJUSTMENT` bertanda positif atau negatif pada shift yang sudah ditutup. |
@@ -89,7 +89,7 @@ Akses: `auth`, pengguna aktif dengan `can_deliver = true` atau peran `MANAGER` (
 | `POST /delivery/tickets/{ticket:public_id}/takeover` | Manajer mengalihkan tugas pengantar yang sedang membawa tiket kepada petugas berwenang. Wajib `staff_id` (ULID), `revision`, dan `reason`. |
 | `POST /delivery/tickets/{ticket:public_id}/return-ready` | Mengembalikan tiket ke `WAITING_PICKUP` beserta alasan wajib bila pelanggan belum ditemukan (`R-045`). |
 | `POST /delivery/tickets/{ticket:public_id}/deliver` | Penyerahan biasa oleh pengantar aktif dengan revisi tiket dan tujuan terkini. Jika ada instruksi penarikan, gunakan aksi hasil pengantaran. |
-| `POST /delivery/tickets/{ticket:public_id}/resolve-withdrawal` | Pengantar aktif mengirim ID persetujuan, revisi tiket, hasil `WITHDRAWN` atau `ALREADY_DELIVERED`, dan catatan bukti. Efek sesuai C-06 dicatat sekali. |
+| `POST /delivery/tickets/{ticket:public_id}/resolve-withdrawal` | Pengantar aktif mengirim `approval_id` (ULID), `revision`, `outcome` (`WITHDRAWN` atau `ALREADY_DELIVERED`), dan `reason`. Hasil sukses mengembalikan 204. Revisi atau persetujuan usang ditolak dengan 409. Penarikan membuka pencairan terikat, sedangkan penyerahan membatalkan komitmennya. |
 
 Mutasi KDS, pengantaran, dan pemindahan tujuan membawa `revision` dan mengembalikan `204` jika berhasil. `409 TICKET_CHANGED` meminta layar memuat revisi terbaru. Selama ada penarikan yang belum diputuskan, aksi operasional biasa diblokir. Di M2, `GET /pos/production` memperlihatkan tiket dan masalah item kepada staf POS. `POST /pos/production/{ticket:public_id}/move` menerima `table_id` (ULID), `revision`, dan `reason` untuk memperbarui tujuan satu pesanan yang sudah memiliki tiket utama. Layar POS pembayaran mengikuti M3.
 
@@ -106,6 +106,7 @@ Akses: `auth`, peran `MANAGER`.
 | `GET/POST/PATCH /manager/catalog/*` | Manajemen kategori, produk, modifier group/option, dan harga (`R-022`). |
 | `GET/POST/PATCH /manager/staff` & `POST .../revoke-sessions` | Manajemen akun staf, kewenangan `can_deliver`, pemulihan akses, dan pencabutan sesi perangkat hilang (`R-046`, `R-051`). |
 | `GET /manager/reports/shifts`, `pilot-metrics`, `audit-logs` | Laporan rekap shift, metrik antrean/durasi tiket pilot (`R-035`, `R-049`), dan audit log (`R-034`). |
+| `POST /manager/reports/pilot-metrics/queue` | Catat sampel fisik dengan `period` (`BASELINE` atau `PILOT`), `comparison_window`, `observed_at`, `wait_seconds` dan Idempotency-Key. |
 
 ### 2.6 Stateless External Webhook (`routes/api.php`)
 
@@ -128,6 +129,12 @@ Login staf tersedia di `GET/POST /login` dan panel operasional staf di `GET /sta
 `POST /broadcasting/auth` menerima `socket_id` dan `channel_name` di bawah proteksi CSRF sesi browser. Channel staf memerlukan akun aktif, outlet yang sama, versi token sesi yang berlaku, dan peran yang sesuai. Channel tracker hanya diberikan kepada browser yang memegang kredensial kunjungan pemilik. Respons sukses memuat otorisasi Pusher protocol. Langganan yang ditolak mengembalikan `403`. Event `screen.changed` memicu pembacaan ulang, sedangkan data operasional tetap berasal dari endpoint masing-masing layar.
 
 Antrean persetujuan M1 menyimpan pengajuan dan keputusan beserta audit. M5 mengintegrasikan eksekusi koreksi, pembatalan, refund, racik ulang dan penutupan kerugian. Guard penerimaan pesanan baru dan pemeriksaan pilihan katalog tersedia sebagai kontrak domain untuk integrasi checkout.
+
+Untuk `request_type=CANCELLATION` pada `POST /pos/approvals`, kirim `cancel_mode=FULL` untuk seluruh tagihan atau `cancel_mode=PARTIAL` dengan `cancel_items` berisi `item_id` dan `quantity` per baris. Posisi dan jumlah tampilan dapat berubah, sehingga server memvalidasi ID terhadap item aktif dan menolak pengajuan yang sudah usang. Saat tiket sedang diantar, persetujuan menahan penagihan dan pengantaran biasa hingga hasil penarikan dicatat. Manajer dapat mengalihkan tugas pengantar selama penahanan, dengan revisi baru untuk pengantar pengganti.
+
+Untuk `REFUND`, kirim `payment_public_id`, `amount`, dan `evidence`. `REMAKE` memakai `remake_items` berisi `item_id` dan `quantity`. `BAD_DEBT_WRITE_OFF` hanya berlaku untuk Bayar Belakangan yang sudah diserahkan dan belum lunas. Seluruh pengajuan memerlukan alasan. Pengesahan refund memegang lock pesanan dan mencadangkan dana sumber.
+
+KDS melaporkan tiket yang telah dirender pada tab aktif lewat `POST /kds/observations` dengan daftar `tickets` berisi `id` dan `duplicate`. Server mempertahankan waktu pengamatan pertama per tiket, dan laporan menampilkan tiket yang belum memiliki bukti tampil. Angka ini memakai waktu penerimaan laporan oleh server, termasuk waktu kirim dari browser.
 
 ## 3. Contoh Skema Request & Response Kritis
 
