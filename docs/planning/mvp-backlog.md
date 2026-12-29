@@ -285,6 +285,10 @@ Saat tujuh akun staf login berturut-turut dari IP uji yang sama, akun ketujuh me
 
 Build aplikasi dan `composer ci:check` lulus pada PostgreSQL 18.7 dengan 119 tes dan 1.615 asersi.
 
+### Bukti GitHub Actions M6
+
+GitHub Actions untuk commit `f022945a9fa641a39848b59385ac2320407f2a42` di `dev` lulus. Job `ci` menyelesaikan build aplikasi, verifikasi dan migrasi PostgreSQL 18 dari database kosong, serta `composer ci:check`. Bukti CI melengkapi bukti lokal TASK-037–039. [Run GitHub Actions](https://github.com/RevaldiDwiOctavian/kopi-hub-laravel/actions/runs/52492636477)
+
 M6 menunggu uji shift dengan staf, perangkat dan jaringan outlet, baseline antrean fisik, BL-034, bukti AC-069 pada infrastruktur target, dan keputusan go/no-go Product Owner.
 
 ## B. PEMISAHAN TEGAS: POST-MVP vs FUTURE SCALE-UP
