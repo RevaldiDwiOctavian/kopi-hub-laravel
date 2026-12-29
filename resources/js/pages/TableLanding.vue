@@ -382,7 +382,7 @@ function needsReview(line: CartLine) {
 </script>
 
 <template>
-    <main class="m1-shell min-h-screen px-4 py-6 sm:px-6">
+    <main class="m1-shell min-h-screen px-[16px] py-6 wrap-anywhere sm:px-6">
         <div v-if="recovery" class="m1-card mx-auto mb-4 grid max-w-5xl gap-2">
             <p class="font-semibold">Pulihkan pesanan {{ recovery.code }}</p>
             <Link
@@ -463,8 +463,10 @@ function needsReview(line: CartLine) {
                 isi keranjang sebelum memuat ulang halaman.
             </p>
 
-            <div class="grid gap-5 md:grid-cols-[2fr_1fr]">
-                <div>
+            <div
+                class="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+            >
+                <div class="min-w-0">
                     <label for="guest-menu-search" class="sr-only"
                         >Cari menu</label
                     >
@@ -497,7 +499,7 @@ function needsReview(line: CartLine) {
                             >
                                 <button
                                     type="button"
-                                    class="m1-card flex w-full items-center justify-between gap-3 text-left disabled:opacity-70"
+                                    class="m1-card flex w-full flex-wrap items-center justify-between gap-2 p-[16px] text-left disabled:opacity-70"
                                     :disabled="
                                         !serviceOpen ||
                                         !item.available ||
@@ -505,7 +507,7 @@ function needsReview(line: CartLine) {
                                     "
                                     @click="open(item)"
                                 >
-                                    <span>
+                                    <span class="min-w-0">
                                         <span class="block font-semibold">{{
                                             item.name
                                         }}</span>
@@ -532,7 +534,7 @@ function needsReview(line: CartLine) {
                 </div>
 
                 <section
-                    class="m1-card self-start"
+                    class="m1-card min-w-0 self-start p-[16px]"
                     aria-labelledby="cart-heading"
                 >
                     <h2 id="cart-heading" class="text-xl font-semibold">
@@ -631,7 +633,7 @@ function needsReview(line: CartLine) {
                     </ul>
                     <dl
                         v-if="lines.length"
-                        class="mt-4 flex justify-between gap-2 font-semibold"
+                        class="mt-4 flex flex-wrap justify-between gap-x-[8px] font-semibold"
                     >
                         <dt>Subtotal</dt>
                         <dd>{{ rupiah.format(subtotal) }}</dd>
@@ -665,10 +667,16 @@ function needsReview(line: CartLine) {
             <dialog
                 ref="sheet"
                 aria-labelledby="modifier-heading"
-                class="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85dvh] w-full max-w-none rounded-t-2xl bg-white p-5 text-slate-950 shadow-xl backdrop:bg-slate-950/60 sm:mx-auto sm:max-w-lg"
+                class="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto rounded-t-2xl bg-white p-[16px] text-slate-950 shadow-xl backdrop:bg-slate-950/60 sm:mx-auto sm:max-w-lg"
             >
-                <form v-if="product" class="grid gap-4" @submit.prevent="add">
-                    <header class="flex items-center justify-between gap-4">
+                <form
+                    v-if="product"
+                    class="grid min-w-0 grid-cols-1 gap-4"
+                    @submit.prevent="add"
+                >
+                    <header
+                        class="flex flex-wrap items-start justify-between gap-2"
+                    >
                         <h2 id="modifier-heading" class="text-xl font-semibold">
                             {{ product.name }}
                         </h2>
@@ -683,7 +691,7 @@ function needsReview(line: CartLine) {
                     <fieldset
                         v-for="group in product.groups"
                         :key="group.id"
-                        class="grid gap-1"
+                        class="grid min-w-0 gap-1"
                     >
                         <legend class="font-semibold">{{ group.name }}</legend>
                         <p class="text-sm text-slate-600">
@@ -739,7 +747,7 @@ function needsReview(line: CartLine) {
                             v-model="notes"
                             maxlength="250"
                             rows="2"
-                            class="rounded-lg border border-slate-300 p-2 font-normal"
+                            class="w-full min-w-0 rounded-lg border border-slate-300 p-2 font-normal"
                         />
                     </label>
                     <button

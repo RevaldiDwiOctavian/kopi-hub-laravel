@@ -144,9 +144,9 @@
 
 | Unique ID | Description | Priority | Dependencies | Acceptance Criteria | Testing Requirements | Status |
 | --- | --- | :---: | --- | --- | --- | --- |
-| **TASK-037** | Audit & sempurnakan aksesibilitas: label teks eksplisit untuk semua badge status di HP/POS/KDS, dukungan *text scaling* mobile tanpa terpotong, serta navigasi keyboard lengkap (`Tab`/`Enter`/shortcut) untuk cari kode & konfirmasi di POS (`BL-056`, `R-053`). | P1 | `TASK-013`, `TASK-018` | Pelanggan membedakan status bayar vs produksi tanpa bergantung warna; kasir menyelesaikan pencarian kode hingga konfirmasi memakai keyboard saja (`AC-070`). | Manual accessibility checklist + browser zoom 200% & keyboard-only test. | Backlog |
-| **TASK-038** | Buat skrip/runbook backup otomatis PostgreSQL harian + PITR dan jalankan **Latihan Pemulihan Data** di lingkungan *staging* terpisah sebelum pembukaan pilot (`BL-055`, `R-052`). | P0 | `TASK-002`, `TASK-034` | Hasil restore di staging cocok dengan tagihan terbuka, kasus `NEEDS_REVIEW`, dan tiket aktif pembanding; RTO & selisih terdokumentasi (`AC-069`). | Operational restore drill di staging + verifikasi rekonsiliasi tertulis. | Backlog |
-| **TASK-039** | Jalankan shift penuh dari buka sampai tutup. Uji tiga jalur bayar, pengecualian, pergantian staf dan SLA. Cocokkan laporan TASK-035 dengan transaksi uji. | P0 | `TASK-001`–`TASK-038`, termasuk laporan TASK-035, aksesibilitas TASK-037 dan restore TASK-038 | AC-047, AC-066, AC-068, AC-069 dan AC-070 terbukti. Sedikitnya 95% tiket tampil dalam ≤3 detik pada koneksi normal, tanpa tiket hilang atau ganda dalam sampel. Laporan dan transaksi sumber cocok. | Uji shift, rekonsiliasi, bukti browser/perangkat dan sign-off PO. | Backlog |
+| **TASK-037** | Audit & sempurnakan aksesibilitas: label teks eksplisit untuk semua badge status di HP/POS/KDS, dukungan *text scaling* mobile tanpa terpotong, serta navigasi keyboard lengkap (`Tab`/`Enter`/shortcut) untuk cari kode & konfirmasi di POS (`BL-056`, `R-053`). | P1 | `TASK-013`, `TASK-018` | Pelanggan membedakan status bayar vs produksi tanpa bergantung warna; kasir menyelesaikan pencarian kode hingga konfirmasi memakai keyboard saja (`AC-070`). | Uji Chromium dengan emulasi HP pada zoom 200% dan teks 200%, serta POS hanya dengan keyboard. | Lulus lokal untuk skenario AC-070. Pemeriksaan perangkat outlet mengikuti uji shift. |
+| **TASK-038** | Buat skrip/runbook backup otomatis PostgreSQL harian + PITR dan jalankan **Latihan Pemulihan Data** di lingkungan *staging* terpisah sebelum pembukaan pilot (`BL-055`, `R-052`). | P0 | `TASK-002`, `TASK-034` | Hasil restore di staging cocok dengan tagihan terbuka, kasus `NEEDS_REVIEW`, dan tiket aktif pembanding; RTO & selisih terdokumentasi (`AC-069`). | Operational restore drill di staging + verifikasi rekonsiliasi tertulis. | Lulus drill staging lokal. Bukti off-site, RPO dan rekonsiliasi outlet untuk kelulusan pilot masih terbuka. |
+| **TASK-039** | Jalankan shift penuh dari buka sampai tutup. Uji tiga jalur bayar, pengecualian, pergantian staf dan SLA. Cocokkan laporan TASK-035 dengan transaksi uji. | P0 | `TASK-001`–`TASK-038`, termasuk laporan TASK-035, aksesibilitas TASK-037 dan restore TASK-038 | AC-047, AC-066, AC-068, AC-069 dan AC-070 terbukti. Sedikitnya 95% tiket tampil dalam ≤3 detik pada koneksi normal, tanpa tiket hilang atau ganda dalam sampel. Laporan dan transaksi sumber cocok. | Uji shift, rekonsiliasi, bukti browser/perangkat dan sign-off PO. | Simulasi shift lokal lulus. Pengujian outlet, BL-034, bukti off-site dan sign-off PO masih terbuka. |
 
 ---
 
@@ -254,6 +254,38 @@ Kedua contoh menjadi fixture kalkulator. Tes modifier dan pembulatan yang terpis
 - **TASK-032 dan TASK-033.** Uji dua koneksi memeriksa kedua urutan pelunasan dan kerugian. Racik ulang sebagian setelah penyerahan menerbitkan tepat satu tiket dan mengantar ulang tanpa mengubah tagihan asal.
 - **TASK-035 dan TASK-036.** Rekap shift menautkan penerimaan, refund, mutasi kas, kerugian, tagihan terbuka, dan dana rekonsiliasi ke sumbernya. Pengujian metrik membuktikan satu waktu tampil awal per tiket dan median antrean per kelompok pembanding. Bukti SLA perangkat outlet dan rekonsiliasi shift aktual menunggu pengujian pilot.
 - **Gerbang M5.** Build Vite dan `composer ci:check` lulus pada PostgreSQL 18.7 dengan 119 tes dan 1.615 asersi. Migrasi pengamatan KDS dan antrean dijalankan pada database pengujian. Validasi vendor BL-034 dan sampel antrean outlet tetap terbuka. GitHub Actions untuk commit `bd7c232e362510b87c930c92bc48e7435cda4a36` di `dev` meluluskan build, migrasi PostgreSQL 18 dari database kosong, dan `composer ci:check`. [Run GitHub Actions](https://github.com/RevaldiDwiOctavian/kopi-hub-laravel/actions/runs/52325326965)
+
+### Bukti aksesibilitas TASK-037
+
+- **HP.** Chromium dengan viewport 360 piksel menyelesaikan Bayar di Outlet dan Bayar Belakangan dengan zoom visual 200%. Pengujian terpisah dengan teks 200% menemukan lebar halaman hingga 415 piksel sebelum perbaikan. Sesudah perbaikan, menu, dialog opsi, ringkasan Rp35.000, dan pelacak tetap selebar 360 piksel. Pelacak menampilkan **Sudah dibayar** dan **Siap diantar** sebagai status terpisah.
+- **POS.** `Tab`, tombol panah, dan `Enter` dipakai dari pencarian kode melalui pemilihan pesanan, pemeriksaan total, pengisian bukti debit atau nominal tunai, hingga konfirmasi. Fokus berpindah ke hasil pencarian, judul pesanan, field pembayaran, dan hasil lunas. Hasil kosong diumumkan lewat judul. Nominal kosong mengembalikan fokus ke isian. Pengujian tunai Rp50.000 untuk tagihan Rp35.000 menghasilkan kembalian Rp15.000.
+- **Regresi.** Build Vite dan `composer ci:check` lulus pada PostgreSQL 18.7 dengan 119 tes dan 1.615 asersi.
+- **Batas bukti.** Pengujian memakai emulasi Chromium dan data PostgreSQL terisolasi. Pemeriksaan HP fisik outlet tetap bagian uji shift. BL-034 tetap terbuka.
+
+### Bukti pemulihan TASK-038
+
+- Cadangan harian terenkripsi dan PITR lulus pada klaster staging PostgreSQL 18.7 yang terpisah dari sumber. Durasi pemulihan sampai rekonsiliasi selesai 0,74 detik untuk cadangan logis dan 3,72 detik untuk PITR. Kedua jalur cocok per record dengan 2 tagihan terbuka, 2 kasus `NEEDS_REVIEW`, dan 3 tiket aktif. PITR berhenti sebelum perubahan yang disengaja setelah titik pemulihan.
+- Bukti AC-069 untuk pilot masih terbuka sampai tersedia hasil restore off-site, bukti RPO dan rekonsiliasi terhadap sumber outlet. BL-034 tetap terbuka. [Runbook dan bukti drill](../technical/postgresql-recovery.md#bukti-drill-task-038)
+
+### Bukti simulasi shift TASK-039
+
+Pada 29 Desember 2026, shift sintetis dijalankan dari buka sampai tutup pada PostgreSQL 18.7. Aksi pelanggan dan staf memakai sesi HTTP terpisah melalui endpoint aplikasi. Tiket diukur pada Chromium KDS dengan Reverb dan worker PostgreSQL. Koneksi normal dalam pengujian adalah loopback satu mesin. QRIS memakai simulator Laravel.
+
+| Pemeriksaan | Hasil lokal |
+| --- | --- |
+| Tiga jalur pembayaran dan SLA (AC-047, AC-066) | 7 Bayar Belakangan, 7 Bayar di Outlet, dan 7 QRIS simulator. Semua 21 tiket tercatat tampil dalam 424–724 ms sejak `queued_at`. Nol tiket hilang atau ganda. Tiket prabayar menunggu pelunasan. Pelunasan Bayar Belakangan dan replay QRIS mempertahankan tiket asal. |
+| Gangguan koneksi (AC-047) | Selama browser offline, satu tiket baru belum terlihat. Setelah koneksi kembali dengan Reverb tetap diblokir, tiket muncul sekali melalui HTTP. Durasi sejak pemicu 1,719 detik termasuk waktu offline. Sampel ini dipisahkan dari SLA koneksi normal. |
+| Meja, pengantaran dan pergantian staf (AC-047, AC-068) | Dua sesi pelanggan memesan di meja 07 dan akses silang ditolak. Kasir pertama membuka laci dan kasir kedua menutupnya. Sesi kasir pertama ditolak setelah dicabut. Alih tugas barista dan pengantar mempertahankan tiket dan menolak perubahan dari staf sebelumnya. Tiga tiket utama dan satu tiket racik ulang diserahkan. Sembilan belas tiket lainnya dibuat sebagai sampel waktu tampil dan masih antre saat laci ditutup. |
+| Koreksi, refund dan kerugian (AC-047) | Koreksi catatan mempertahankan tiket. Racik ulang satu dari dua unit memakai satu tiket pengganti dan mempertahankan tagihan asal. Satu refund EDC Rp10.000 selesai dengan bukti. Manajer menyetujui kerugian Rp35.000 untuk tagihan yang sudah diserahkan. |
+| Laporan TASK-035 (AC-046, AC-047) | 17 struk senilai Rp630.000 cocok dengan ID pembayaran, ID pesanan, metode dan nominal sumber. Tunai Rp210.000, EDC Rp175.000 dan QRIS simulator Rp245.000. Refund Rp10.000, kas keluar Rp5.000, kerugian Rp35.000 dan empat tagihan terbuka Rp140.000 cocok dengan PostgreSQL. Kas harapan dan hitungan penutupan masing-masing Rp305.000, selisih Rp0. |
+| Pengamatan antrean (AC-066) | Tiga observasi sintetis per periode menghasilkan median baseline 45 detik dan median simulasi 25 detik. Ini menguji perhitungan laporan. Baseline dan target bisnis outlet masih terbuka. |
+| Aksesibilitas dan pemulihan (AC-070, AC-069) | Gunakan bukti HP/POS lokal dari TASK-037 dan restore dari TASK-038. Uji perangkat outlet dan bukti restore off-site masih terbuka. |
+
+Saat tujuh akun staf login berturut-turut dari IP uji yang sama, akun ketujuh menerima HTTP 429. Login petugas pengganti berhasil pada jendela berikutnya. Catat perilaku ini saat uji pergantian staf pada jaringan outlet.
+
+Build aplikasi dan `composer ci:check` lulus pada PostgreSQL 18.7 dengan 119 tes dan 1.615 asersi.
+
+M6 menunggu uji shift dengan staf, perangkat dan jaringan outlet, baseline antrean fisik, BL-034, bukti AC-069 pada infrastruktur target, dan keputusan go/no-go Product Owner.
 
 ## B. PEMISAHAN TEGAS: POST-MVP vs FUTURE SCALE-UP
 

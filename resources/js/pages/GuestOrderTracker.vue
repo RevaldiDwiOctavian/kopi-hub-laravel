@@ -87,7 +87,7 @@ const payment: Record<string, string> = {
     UNPAID: 'Belum bayar',
     IN_PROGRESS: 'Pembayaran diproses',
     NEEDS_REVIEW: 'Pembayaran perlu diperiksa',
-    PAID: 'Lunas',
+    PAID: 'Sudah dibayar',
     REFUND_PENDING: 'Pengembalian dana diproses',
     REFUNDED: 'Dana dikembalikan',
     WRITTEN_OFF: 'Tagihan ditutup',
@@ -95,12 +95,12 @@ const payment: Record<string, string> = {
 const production: Record<string, string> = {
     QUEUED: 'Menunggu diracik',
     BREWING: 'Sedang diracik',
-    READY: 'Siap',
+    READY: 'Selesai diracik',
     CANCELLED: 'Dibatalkan',
 };
 const delivery: Record<string, string> = {
     NOT_READY: 'Belum siap diantar',
-    WAITING_PICKUP: 'Menunggu staf antar',
+    WAITING_PICKUP: 'Siap diantar',
     DELIVERING: 'Sedang diantar',
     DELIVERED: 'Sudah diantar',
     CANCELLED: 'Dibatalkan',
@@ -119,12 +119,12 @@ const flows: Record<string, string> = {
 </script>
 
 <template>
-    <main class="m1-shell min-h-screen px-4 py-6">
+    <main class="m1-shell min-h-screen px-[16px] py-6 wrap-anywhere">
         <Head :title="'Pesanan ' + order.shortCode" />
-        <div class="mx-auto grid max-w-lg gap-4">
+        <div class="mx-auto grid max-w-lg grid-cols-1 gap-4">
             <LiveConnectionStatus :mode="liveMode" :last-sync="lastSync" />
             <Link :href="menu()" class="w-fit underline">Kembali ke menu</Link>
-            <section class="m1-card grid gap-3">
+            <section class="m1-card grid min-w-0 grid-cols-1 gap-3 p-[16px]">
                 <p class="m1-brand">Meja {{ order.tableNumber }}</p>
                 <h1 class="text-3xl font-semibold">
                     Pesanan {{ order.shortCode }}
@@ -144,7 +144,7 @@ const flows: Record<string, string> = {
                 >
                     {{ lifecycle[order.orderStatus] }}
                 </p>
-                <dl class="grid gap-2">
+                <dl class="grid gap-2" aria-live="polite" aria-atomic="true">
                     <div>
                         <dt class="text-sm text-slate-600">
                             Pembayaran · {{ flows[order.paymentFlow] }}
@@ -266,13 +266,13 @@ const flows: Record<string, string> = {
             </section>
             <section class="m1-card grid gap-3">
                 <h2 class="text-xl font-semibold">Rincian pesanan</h2>
-                <ul class="grid gap-2">
+                <ul class="grid grid-cols-1 gap-2">
                     <li
                         v-for="(item, index) in order.items"
                         :key="index"
-                        class="flex justify-between gap-3 border-b border-slate-200 pb-2"
+                        class="flex flex-wrap justify-between gap-x-[8px] border-b border-slate-200 pb-2"
                     >
-                        <div>
+                        <div class="min-w-0">
                             <p>
                                 {{ item.quantity }} × {{ item.name }}
                                 <span
@@ -298,21 +298,21 @@ const flows: Record<string, string> = {
                     </li>
                 </ul>
                 <dl class="grid gap-1">
-                    <div class="flex justify-between">
+                    <div class="flex flex-wrap justify-between gap-x-[8px]">
                         <dt>Subtotal</dt>
                         <dd>{{ rupiah.format(order.pricing.subtotal) }}</dd>
                     </div>
-                    <div class="flex justify-between">
+                    <div class="flex flex-wrap justify-between gap-x-[8px]">
                         <dt>Biaya layanan</dt>
                         <dd>
                             {{ rupiah.format(order.pricing.service_charge) }}
                         </dd>
                     </div>
-                    <div class="flex justify-between">
+                    <div class="flex flex-wrap justify-between gap-x-[8px]">
                         <dt>Pajak</dt>
                         <dd>{{ rupiah.format(order.pricing.tax_amount) }}</dd>
                     </div>
-                    <div class="flex justify-between">
+                    <div class="flex flex-wrap justify-between gap-x-[8px]">
                         <dt>Pembulatan</dt>
                         <dd>
                             {{
@@ -320,13 +320,18 @@ const flows: Record<string, string> = {
                             }}
                         </dd>
                     </div>
-                    <div class="flex justify-between font-semibold">
+                    <div
+                        class="flex flex-wrap justify-between gap-x-[8px] font-semibold"
+                    >
                         <dt>Total</dt>
                         <dd>{{ rupiah.format(order.pricing.grand_total) }}</dd>
                     </div>
                 </dl>
             </section>
-            <section v-if="history.length" class="m1-card grid gap-2">
+            <section
+                v-if="history.length"
+                class="m1-card grid min-w-0 gap-2 p-[16px]"
+            >
                 <h2 class="text-xl font-semibold">
                     Pesanan lain dalam kunjungan ini
                 </h2>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3';
-import { ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import CashDrawerPanel from '@/components/CashDrawerPanel.vue';
 import LiveConnectionStatus from '@/components/LiveConnectionStatus.vue';
 import OutletDeadlinePanel from '@/components/OutletDeadlinePanel.vue';
@@ -79,6 +79,12 @@ const props = defineProps<{
 }>();
 const code = ref(props.filters.code ?? '');
 const table = ref(props.filters.table ?? '');
+const resultCount = computed(() =>
+    Object.values(props.groups).reduce(
+        (total, group) => total + group.orders.length,
+        0,
+    ),
+);
 watch(
     () => props.filters,
     (query) => {
@@ -154,11 +160,24 @@ function search() {
             code: code.value.trim() || undefined,
             table: table.value || undefined,
         },
-        { preserveScroll: true },
+        {
+            preserveScroll: true,
+            onSuccess: () => focusRegion('pos-search-results'),
+        },
     );
 }
 function showPlaced(id: string) {
-    router.get(index.url(), { order: id }, { preserveScroll: true });
+    router.get(
+        index.url(),
+        { order: id },
+        { preserveScroll: true, onSuccess: focusSelected },
+    );
+}
+function focusSelected() {
+    return focusRegion('selected-heading');
+}
+function focusRegion(id: string) {
+    return nextTick(() => document.getElementById(id)?.focus());
 }
 function updateDrawers() {
     router.reload({ only: ['drawers'] });
@@ -242,7 +261,11 @@ function updatePayment() {
                         class="m1-card grid gap-2"
                         aria-labelledby="selected-heading"
                     >
-                        <h2 id="selected-heading" class="text-xl font-semibold">
+                        <h2
+                            id="selected-heading"
+                            tabindex="-1"
+                            class="text-xl font-semibold"
+                        >
                             {{ selected.code }} · Meja {{ selected.table }}
                         </h2>
                         <p class="text-sm">
@@ -403,6 +426,29 @@ function updatePayment() {
                         />
                     </section>
                     <div class="grid items-start gap-3 lg:grid-cols-2">
+                        <h2
+                            id="pos-search-results"
+                            tabindex="-1"
+                            class="text-lg font-semibold lg:col-span-2"
+                        >
+                            {{
+                                filters.code || filters.table
+                                    ? 'Hasil pencarian'
+                                    : 'Daftar pesanan'
+                            }}
+                            <span
+                                v-if="filters.code || filters.table"
+                                class="text-sm font-normal"
+                            >
+                                ·
+                                {{
+                                    resultCount
+                                        ? resultCount +
+                                          ' pesanan pada halaman ini'
+                                        : 'Tidak ada pesanan'
+                                }}
+                            </span>
+                        </h2>
                         <section
                             v-for="(title, key) in titles"
                             :key="key"
@@ -435,6 +481,7 @@ function updatePayment() {
                                             })
                                         "
                                         class="block rounded-lg border border-slate-200 p-3 hover:bg-slate-50"
+                                        @success="focusSelected"
                                         :aria-current="
                                             selected?.id === order.id
                                                 ? 'true'

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { router, useHttp } from '@inertiajs/vue3';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import {
     quote as quoteRoute,
     reorder,
@@ -189,11 +189,16 @@ async function review() {
             } else {
                 quote.value = result;
             }
+            if (quote.value) {
+                await nextTick();
+                quoteHeading.value?.focus();
+            }
         }
     } catch {
         // The request callbacks show the relevant error and keep the cart.
     }
 }
+const quoteHeading = ref<HTMLHeadingElement>();
 
 function clearPending() {
     pending.value = undefined;
@@ -277,7 +282,7 @@ async function submit() {
 </script>
 
 <template>
-    <div class="mt-4 grid gap-3">
+    <div class="mt-4 grid min-w-0 grid-cols-1 gap-3">
         <p v-if="message" role="status" class="text-sm text-red-800">
             {{ message }}
         </p>
@@ -298,14 +303,21 @@ async function submit() {
             >
                 Subtotal berubah. Periksa harga terbaru sebelum mengirim.
             </p>
-            <h3 class="font-semibold">Ringkasan · {{ flowLabel }}</h3>
+            <h3
+                id="guest-quote-heading"
+                ref="quoteHeading"
+                tabindex="-1"
+                class="font-semibold"
+            >
+                Ringkasan · {{ flowLabel }}
+            </h3>
             <ul class="grid gap-1 text-sm">
                 <li
                     v-for="(item, index) in quote.items"
                     :key="index"
-                    class="flex justify-between gap-2"
+                    class="flex flex-wrap justify-between gap-x-[8px]"
                 >
-                    <span
+                    <span class="min-w-0"
                         >{{ item.quantity }} × {{ item.name
                         }}<span v-if="item.options.length" class="block">{{
                             item.options.map((option) => option.name).join(', ')
@@ -318,7 +330,7 @@ async function submit() {
                 <div
                     v-for="(label, field) in amountLabels"
                     :key="field"
-                    class="flex justify-between gap-2"
+                    class="flex flex-wrap justify-between gap-x-[8px]"
                     :class="{ 'font-semibold': field === 'grand_total' }"
                 >
                     <dt>{{ label }}</dt>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHttp } from '@inertiajs/vue3';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { usePendingPosRequest } from '@/lib/usePendingPosRequest';
 import { confirmPayment, startPayment } from '@/routes/pos/orders';
 
@@ -54,6 +54,10 @@ const shift = ref('');
 const amount = ref<number | string>('');
 const proof = ref('');
 const message = ref('');
+const errorMessage = ref<HTMLElement>();
+const tenderInput = ref<HTMLInputElement>();
+const proofInput = ref<HTMLInputElement>();
+const confirmationResult = ref<HTMLElement>();
 const showCollection = ref(false);
 const busy = computed(() => start.processing || confirm.processing);
 const methods: Record<Method, string> = {
@@ -106,6 +110,7 @@ function callbacks() {
             message.value =
                 Object.values(errors).flat().join(' ') ||
                 'Periksa kembali rincian pembayaran.';
+            void nextTick(() => errorMessage.value?.focus());
         },
         onHttpException: (response: { data: string }) => {
             try {
@@ -115,10 +120,12 @@ function callbacks() {
             } catch {
                 message.value = 'Pembayaran belum tercatat.';
             }
+            void nextTick(() => errorMessage.value?.focus());
         },
         onNetworkError: () => {
             message.value =
                 'Hasil kiriman belum diketahui. Periksa kiriman yang sama sebelum menerima dana lagi.';
+            void nextTick(() => errorMessage.value?.focus());
         },
     };
 }
@@ -156,6 +163,13 @@ async function begin() {
         pendingStart.value = undefined;
         active.value = result;
         showCollection.value = result.can_collect;
+        await nextTick();
+        (result.status === 'CONFIRMED'
+            ? confirmationResult.value
+            : result.method === 'CASH'
+              ? tenderInput.value
+              : proofInput.value
+        )?.focus();
         emit('changed');
     } catch {
         emit('changed');
@@ -208,6 +222,8 @@ async function record() {
         pendingConfirm.value = undefined;
         active.value = result;
         showCollection.value = false;
+        await nextTick();
+        confirmationResult.value?.focus();
         emit('changed');
     } catch {
         emit('changed');
@@ -222,7 +238,13 @@ async function record() {
         aria-labelledby="pos-payment-heading"
     >
         <h3 id="pos-payment-heading" class="font-semibold">Pembayaran POS</h3>
-        <p v-if="message" role="status" class="text-sm text-red-800">
+        <p
+            v-if="message"
+            ref="errorMessage"
+            tabindex="-1"
+            role="alert"
+            class="text-sm text-red-800"
+        >
             {{ message }}
         </p>
         <template v-if="pendingConfirm">
@@ -246,7 +268,13 @@ async function record() {
             </button>
         </template>
         <template v-else-if="active?.status === 'CONFIRMED'">
-            <div class="grid gap-1 text-sm">
+            <div
+                id="pos-payment-result"
+                ref="confirmationResult"
+                tabindex="-1"
+                role="status"
+                class="grid gap-1 text-sm"
+            >
                 <p>
                     Lunas · {{ methods[active.method] }} ·
                     {{ rupiah.format(active.amount_due) }}
@@ -262,7 +290,7 @@ async function record() {
             </div>
         </template>
         <template v-else-if="active?.can_confirm">
-            <p class="text-sm">
+            <p id="pos-payment-amount" class="text-sm">
                 {{ methods[active.method] }} ·
                 {{ rupiah.format(active.amount_due)
                 }}<span v-if="active.drawer_code">
@@ -271,12 +299,13 @@ async function record() {
             </p>
             <p
                 v-if="showCollection && !expired"
+                id="pos-payment-guidance"
                 class="rounded bg-teal-50 p-2 text-sm text-teal-950"
             >
                 Terminal ini dapat menerima pembayaran. Konfirmasi setelah dana
                 diterima.
             </p>
-            <p v-else class="text-sm text-slate-600">
+            <p v-else id="pos-payment-guidance" class="text-sm text-slate-600">
                 Periksa penerimaan yang sudah dimulai. Konfirmasi hanya jika
                 dana sudah diterima.
             </p>
@@ -286,7 +315,10 @@ async function record() {
             >
                 <label v-if="active.method === 'CASH'" class="m1-field"
                     >Uang diterima (Rp)<input
+                        id="pos-payment-tender"
+                        ref="tenderInput"
                         v-model.number="amount"
+                        aria-describedby="pos-payment-amount pos-payment-guidance"
                         required
                         type="number"
                         :min="active.amount_due"
@@ -294,7 +326,10 @@ async function record() {
                 /></label>
                 <label v-else class="m1-field"
                     >Referensi bukti (jika ada)<input
+                        id="pos-payment-proof"
+                        ref="proofInput"
                         v-model.trim="proof"
+                        aria-describedby="pos-payment-amount pos-payment-guidance"
                         maxlength="255"
                 /></label>
                 <button type="submit" class="m1-primary" :disabled="busy">

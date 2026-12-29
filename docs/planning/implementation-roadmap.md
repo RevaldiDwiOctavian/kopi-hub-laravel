@@ -118,6 +118,9 @@ flowchart LR
 - **Tasks:** `TASK-038`, `TASK-039` (`P0`); `TASK-037` (`P1`) *(3 tasks)*.
 - **Dependencies:** `M1`–`M5` selesai; pengisian katalog menu aktual outlet pilot & baseline observasi antrean fisik sebelum pilot (`BL-018`, `R-005`).
 - **Expected Result:** KopiHub memiliki bukti kelulusan aksesibilitas (`AC-070`), bukti *restore drill* dengan RTO dan rekonsiliasi terdokumentasi (`AC-069`), serta laporan kelulusan simulasi 1 shift penuh ($\ge 95\%$ tiket $\le 3$ detik, $0$ tiket hilang/ganda, `AC-066`).
+- **Bukti aksesibilitas lokal:** TASK-037 lulus uji checkout dengan emulasi HP di Chromium pada zoom 200% dan teks 200%, serta POS hanya dengan keyboard hingga pembayaran tunai dan debit. [Bukti AC-070](mvp-backlog.md#bukti-aksesibilitas-task-037)
+- **Bukti pemulihan lokal.** TASK-038 lulus restore logis terenkripsi dan PITR pada klaster staging terpisah. RTO hingga rekonsiliasi selesai 0,74 detik dan 3,72 detik, dengan selisih nol. Gerbang AC-069 sebelum pilot masih memerlukan bukti backup dan restore off-site, RPO, serta rekonsiliasi terhadap bukti outlet. [Runbook dan bukti AC-069](../technical/postgresql-recovery.md#bukti-drill-task-038)
+- **Bukti shift lokal.** TASK-039 membuktikan 21 dari 21 tiket tampil dalam 3 detik pada koneksi normal lokal, tanpa tiket hilang atau ganda. Laporan TASK-035 cocok dengan transaksi sumber. Uji outlet, BL-034, pemulihan off-site dan sign-off PO masih menjadi gerbang pilot. [Bukti simulasi shift](mvp-backlog.md#bukti-simulasi-shift-task-039)
 - **Testing Strategy:**
   - Uji aksesibilitas browser (mobile zoom 200% + POS *keyboard-only*).
   - **Restore Drill** PostgreSQL ke lingkungan staging terpisah & rekonsiliasi saldo/tiket (`R-052`, `AC-069`).
